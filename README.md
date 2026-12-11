@@ -1,0 +1,90 @@
+# groundedxrd
+
+Solver-grounded interpretation of powder XRD patterns. A language or
+vision-language model may choose which analysis to run and how to describe the
+outcome, but it never writes a number: every quantity in a report is produced
+by a deterministic solver and carries a record of the call that produced it.
+
+Status: early scaffold. Cubic cells only, synthetic data only.
+
+## The contract
+
+A planner produces exactly two things:
+
+1. a **plan**: an ordered list of tool calls with JSON arguments;
+2. a **narrative template**: prose with `{{step.field}}` placeholders.
+
+The executor runs the plan against the raw pattern. The renderer fills
+placeholders from solver output and rejects any template that contains a digit
+or a spelled-out quantity outside a placeholder. See `src/groundedxrd/contract.py`.
+
+Two further rules follow from where these systems actually fail:
+
+- **Perception is deterministic too.** Peak finding runs on the raw
+  `(2θ, intensity)` arrays, not on a model reading a plot image.
+- **A low residual is not proof.** The indexer returns ranked candidates and
+  flags `ambiguous` or `abstain` rather than forcing one answer. The first six
+  lines of a bcc cell, for example, index equally well as simple cubic with
+  `a/√2`.
+
+## Layout
+
+| Path | Purpose |
+|---|---|
+| `src/groundedxrd/types.py` | Typed solver inputs and outputs |
+| `src/groundedxrd/solvers/peaks.py` | Baseline, noise estimate, peak finding |
+| `src/groundedxrd/solvers/bragg.py` | Bragg's law, cubic indexing with ambiguity |
+| `src/groundedxrd/contract.py` | Plan execution, template check, rendering |
+| `src/groundedxrd/planners.py` | Rule-based reference planner |
+| `src/groundedxrd/vlm.py` | Claude-backed systems: bare, free-form tools, contract |
+| `src/groundedxrd/synth.py` | Synthetic cubic patterns with ground truth |
+| `src/groundedxrd/bench/run.py` | Benchmark and metrics |
+
+## Run
+
+```bash
+pip install -e ".[dev]"
+pytest
+groundedxrd-bench -n 150 --out results/synth.json        # offline, no model
+```
+
+## Model comparison
+
+`src/groundedxrd/vlm.py` runs the same Claude model three ways on the same
+task, each given the same rendered plot of the pattern:
+
+| System | What the model does |
+|---|---|
+| `bare` | Reads the plot image and writes the answer itself |
+| `tools` | Calls the solvers freely, then writes its own answer |
+| `contract` | Emits a plan and a template only; the contract renders every number |
+
+```bash
+pip install -e ".[vlm]"
+ant auth login   # or set ANTHROPIC_API_KEY
+groundedxrd-bench -n 30 --systems grounded,bare,tools,contract --out results/compare.json
+```
+
+These three systems call the Claude API and are billed per case. Refusal
+fallbacks are deliberately off so that one model answers every case; a refused
+or truncated case is recorded as an error.
+
+## Benchmark metrics
+
+- peak recall, precision and position error against true line positions
+  (`peak_recall` at 0.05°, `peak_recall_loose` at 0.5°)
+- top-1 and top-k correctness of lattice type and lattice parameter
+- **confident-wrong rate**: committed to a single answer that is wrong
+- ambiguous and abstain rates
+- **untraceable numbers**: numbers in the report text that match no solver
+  output. Notation such as 2θ, Kα1 and Miller indices is not counted. For
+  `tools` this includes harmless derived values (ratios, counts) as well as
+  values read off the image, so read the reports before quoting the rate.
+
+## Not done yet
+
+- A full comparison run; only a three-pattern smoke test has been run so far
+- Real patterns (RRUFF, Crystallography Open Database) and a loader for their metadata
+- Physically realistic intensities (pymatgen `XRDCalculator`), Kα2, multi-phase mixtures
+- Non-cubic indexing and phase identification against a reference database
+- Harder cases where reading the image fails: overlapping lines, weak lines near noise

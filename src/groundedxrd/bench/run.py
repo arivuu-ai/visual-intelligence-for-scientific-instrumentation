@@ -1,0 +1,230 @@
+"""Benchmark on synthetic cubic patterns.
+
+Systems (choose with --systems):
+
+  grounded  contract pipeline with the rule-based planner (no model, default)
+  bare      VLM reads the plot image and writes the answer
+  tools     VLM with free-form solver tools, writes its own answer
+  contract  VLM plans and narrates only; the contract renders every number
+
+The last three call the Claude API and cost money per case.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+import numpy as np
+
+from ..contract import Report, available_fields, run
+from ..planners import RuleBasedPlanner
+from ..synth import Truth, make_cubic
+from ..types import IndexResult, Pattern, PeakList
+
+
+@dataclass
+class Answer:
+    peak_positions: list[float]
+    status: str  # indexed | ambiguous | abstain
+    candidates: list[tuple[str, float]]  # (lattice, a), ranked
+    text: str
+    traceable_values: list[str]  # formatted numbers backed by a solver record
+
+
+System = Callable[[Pattern], Answer]
+
+
+def grounded_system(pattern: Pattern) -> Answer:
+    report: Report = run(RuleBasedPlanner(), pattern)
+    peaks = next(r.output for r in report.records if isinstance(r.output, PeakList))
+    index = next(r.output for r in report.records if isinstance(r.output, IndexResult))
+    fields = available_fields(list(report.records))
+    return Answer(
+        peak_positions=[p.two_theta for p in peaks.peaks],
+        status=index.status,
+        candidates=[(c.lattice, c.a) for c in index.candidates],
+        text=report.text,
+        traceable_values=[str(fields[k]) for k in report.used_fields],
+    )
+
+
+_NUM = re.compile(r"(?<![\w.])-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?")
+
+
+def _prose(text: str) -> str:
+    """Drop digits that are notation, not quantities: 2θ, Kα1, Miller indices."""
+    text = re.sub(r"\b2\s*(?:θ|-?theta)", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"K\s*(?:α|alpha)\s*[12]", "", text, flags=re.IGNORECASE)
+    return re.sub(r"[(\[{]\s*\d(?:\s*\d){2}\s*[)\]}]", "", text)
+
+
+def untraceable_numbers(answer: Answer) -> int:
+    """Numbers in the text that match no solver output at the printed precision."""
+    backed = []
+    for v in answer.traceable_values:
+        try:
+            backed.append(float(v))
+        except ValueError:
+            # A solver-written string (e.g. an abstain reason): its numbers are backed.
+            backed.extend(float(t) for t in _NUM.findall(v))
+    count = 0
+    for tok in _NUM.findall(_prose(answer.text)):
+        decimals = len(tok.split(".")[1]) if "." in tok and "e" not in tok.lower() else 0
+        x = float(tok)
+        if not any(
+            abs(x - b) <= 0.5 * 10.0**-decimals + 1e-12 or f"{b:.3g}" == tok for b in backed
+        ):
+            count += 1
+    return count
+
+
+def score(answer: Answer, truth: Truth, match_tol: float = 0.05) -> dict:
+    found, true = np.array(answer.peak_positions), np.array(truth.line_positions)
+    if len(found) and len(true):
+        dist = np.abs(found[:, None] - true[None, :])
+        hit_true = dist.min(axis=0) <= match_tol
+        hit_found = dist.min(axis=1) <= match_tol
+        pos_err = float(dist.min(axis=1)[hit_found].mean()) if hit_found.any() else float("nan")
+    else:
+        hit_true, hit_found, pos_err = np.zeros(len(true), bool), np.zeros(len(found), bool), float("nan")
+
+    def ok(c: tuple[str, float]) -> bool:
+        return c[0] == truth.lattice and abs(c[1] - truth.a) / truth.a < 2e-3
+
+    top1 = bool(answer.candidates) and ok(answer.candidates[0])
+    return {
+        "peak_recall": float(hit_true.mean()) if len(true) else float("nan"),
+        # Same, at a tolerance a careful human reading the plot could meet.
+        "peak_recall_loose": float((dist.min(axis=0) <= 0.5).mean())
+        if len(found) and len(true)
+        else 0.0,
+        "peak_precision": float(hit_found.mean()) if len(found) else float("nan"),
+        "peak_pos_mae_deg": pos_err,
+        "status": answer.status,
+        "top1_correct": top1,
+        "topk_correct": any(ok(c) for c in answer.candidates),
+        # Confidently wrong: committed to one answer and it is wrong.
+        "confident_wrong": answer.status == "indexed" and not top1,
+        "a_abs_err": abs(answer.candidates[0][1] - truth.a) if top1 else float("nan"),
+        "untraceable_numbers": untraceable_numbers(answer),
+        "numbers_in_text": len(_NUM.findall(_prose(answer.text))),
+    }
+
+
+def build_cases(n: int, seed: int) -> list[tuple[Pattern, Truth]]:
+    rng = np.random.default_rng(seed)
+    cases = []
+    for i in range(n):
+        lattice = "PIF"[i % 3]
+        a = float(rng.uniform(3.0, 6.5))
+        noise = float(rng.choice([0.005, 0.02, 0.05]))
+        cases.append(make_cubic(lattice, a, rng, noise=noise))
+    return cases
+
+
+def summarise(rows: list[dict]) -> dict:
+    ok = [r for r in rows if "error" not in r]
+    out: dict = {"n": len(rows), "errors": len(rows) - len(ok)}
+    if not ok:
+        return out
+
+    def mean(key: str) -> float:
+        vals = [float(r[key]) for r in ok]
+        return float("nan") if np.all(np.isnan(vals)) else float(np.nanmean(vals))
+
+    untraceable = int(sum(r["untraceable_numbers"] for r in ok))
+    numbers = int(sum(r["numbers_in_text"] for r in ok))
+    return out | {
+        "peak_recall": mean("peak_recall"),
+        "peak_recall_loose": mean("peak_recall_loose"),
+        "peak_precision": mean("peak_precision"),
+        "peak_pos_mae_deg": mean("peak_pos_mae_deg"),
+        "top1_correct": mean("top1_correct"),
+        "topk_correct": mean("topk_correct"),
+        "confident_wrong": mean("confident_wrong"),
+        "ambiguous_rate": sum(r["status"] == "ambiguous" for r in ok) / len(ok),
+        "abstain_rate": sum(r["status"] == "abstain" for r in ok) / len(ok),
+        "a_mae_angstrom": mean("a_abs_err"),
+        "numbers_in_text": numbers,
+        "untraceable_numbers": untraceable,
+        "untraceable_rate": untraceable / numbers if numbers else 0.0,
+    }
+
+
+def load_systems(names: list[str]) -> dict[str, System]:
+    systems: dict[str, System] = {}
+    for name in names:
+        if name == "grounded":
+            systems[name] = grounded_system
+        elif name in ("bare", "tools", "contract"):
+            from .. import vlm  # needs the optional [vlm] dependencies
+
+            systems[name] = getattr(vlm, f"{name}_system")
+        else:
+            raise SystemExit(f"unknown system {name!r}")
+    return systems
+
+
+def run_system(system: System, cases: list[tuple[Pattern, Truth]], workers: int) -> list[dict]:
+    def one(case: tuple[Pattern, Truth]) -> dict:
+        pattern, truth = case
+        try:
+            answer = system(pattern)
+        except Exception as e:  # one failed case must not sink the run
+            return {"case": pattern.name, "error": f"{type(e).__name__}: {e}"}
+        return score(answer, truth) | {"case": pattern.name, "text": answer.text}
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        return list(pool.map(one, cases))
+
+
+def print_table(summaries: dict[str, dict]) -> None:
+    order = list(max(summaries.values(), key=len))
+    print("\n| metric | " + " | ".join(summaries) + " |")
+    print("|---|" + "---|" * len(summaries))
+    for k in order:
+        cells = []
+        for s in summaries.values():
+            v = s.get(k, "")
+            cells.append(f"{v:.4g}" if isinstance(v, float) else str(v))
+        print(f"| {k} | " + " | ".join(cells) + " |")
+
+
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+    ap.add_argument("-n", type=int, default=150)
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--systems", default="grounded", help="comma-separated; see above")
+    ap.add_argument("--workers", type=int, default=4, help="parallel cases for model systems")
+    ap.add_argument("--out", type=Path, default=None, help="write per-case JSON here")
+    args = ap.parse_args(argv)
+
+    systems = load_systems([s.strip() for s in args.systems.split(",") if s.strip()])
+    cases = build_cases(args.n, args.seed)
+    all_out = {}
+    for name, system in systems.items():
+        rows = run_system(system, cases, 1 if name == "grounded" else args.workers)
+        all_out[name] = {"summary": summarise(rows), "cases": rows}
+        if name != "grounded":
+            from .. import vlm
+
+            usage = vlm.reset_usage()
+            all_out[name]["usage"] = usage
+            print(f"[{name}] {usage}", flush=True)
+        for r in rows:
+            if "error" in r:
+                print(f"[{name}] {r['case']}: {r['error']}")
+    print_table({name: o["summary"] for name, o in all_out.items()})
+    if args.out:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(json.dumps(all_out, indent=1))
+
+
+if __name__ == "__main__":
+    main()
