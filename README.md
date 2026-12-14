@@ -5,7 +5,8 @@ vision-language model may choose which analysis to run and how to describe the
 outcome, but it never writes a number: every quantity in a report is produced
 by a deterministic solver and carries a record of the call that produced it.
 
-Status: early scaffold. Cubic cells only, synthetic data only.
+Status: early scaffold. Cubic cells only. Benchmarks run on synthetic data; a small
+set of real patterns is available for checking (see `data/README.md`).
 
 ## The contract
 
@@ -38,6 +39,9 @@ Two further rules follow from where these systems actually fail:
 | `src/groundedxrd/planners.py` | Rule-based reference planner |
 | `src/groundedxrd/vlm.py` | Claude-backed systems: bare, free-form tools, contract |
 | `src/groundedxrd/synth.py` | Synthetic cubic patterns with ground truth |
+| `src/groundedxrd/io.py` | Loaders: xy, wide CSV, RRUFF, CIF cells |
+| `src/groundedxrd/datasets.py` | Real measured patterns with reference cells |
+| `data/manifest.json`, `scripts/` | Real-data manifest, fetch and evaluation scripts |
 | `src/groundedxrd/bench/run.py` | Benchmark and metrics |
 
 ## Run
@@ -84,7 +88,8 @@ or truncated case is recorded as an error.
 ## Not done yet
 
 - A full comparison run; only a three-pattern smoke test has been run so far
-- Real patterns (RRUFF, Crystallography Open Database) and a loader for their metadata
+- Real patterns in the benchmark: 15 are loadable (`data/README.md`), but the pipeline
+  indexes none of them correctly yet (`python scripts/eval_real.py`)
 - Physically realistic intensities (pymatgen `XRDCalculator`), Kα2, multi-phase mixtures
 - Non-cubic indexing and phase identification against a reference database
 - Harder cases where reading the image fails: overlapping lines, weak lines near noise
