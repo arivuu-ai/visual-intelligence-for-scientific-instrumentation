@@ -22,7 +22,7 @@ from typing import Any
 import anthropic
 
 from .bench.run import Answer
-from .contract import TOOLS, ContractViolation, Plan, Step, available_fields, check_template, run
+from .contract import ARG_BOUNDS, TOOLS, ContractViolation, Plan, Step, available_fields, check_template, run
 from .solvers import d_from_two_theta, find_peaks, index_cubic
 from .types import IndexResult, Pattern, Peak, PeakList, to_jsonable
 
@@ -359,8 +359,13 @@ PLAN_PROMPT = (
     "to judge whether this pattern calls for something else: a higher min_snr if the "
     "background is noisy enough to throw up spurious peaks, a lower one if real lines look "
     "weak, a wider tol_deg only if the lines are visibly broad. Leave an argument out to "
-    "accept its default. Step ids are short plain identifiers such as peaks and index; "
-    "they become the prefixes of the field names used in the report."
+    "accept its default. Step ids are short plain identifiers such as peaks and index, made "
+    "of letters and underscores only (no digits); they become the prefixes of the field "
+    "names used in the report. Arguments outside these ranges are refused: "
+    + "; ".join(
+        f"{name} {low:g} to {high:g}" for tool in ARG_BOUNDS.values() for name, (_, low, high) in tool.items()
+    )
+    + ". Any argument you move off its default is disclosed in the report."
 )
 
 NARRATE_PROMPT = """\
@@ -384,7 +389,12 @@ colon prints a sensible number of digits, so copy it unchanged:
 
 {menu}
 {facts}
-Follow a placeholder with its unit in words or symbols where the list gives one. Use the \
+The renderer adds Å after lengths and ° after angles itself, so write no unit after those \
+placeholders. It also opens the report with a line stating the solver's status, which you \
+need not repeat word for word. Keep to plain letters and ordinary punctuation: brackets, \
+slashes, percent signs and other symbols are rejected. Put at least a word between any two \
+placeholders (or "±" between a value and its standard error), and no dash directly before \
+one, so that every value stands on its own. Use the \
 placeholders the argument needs and leave the rest out; a report that recites every field \
 is harder to read than one that makes its point.
 
@@ -593,4 +603,5 @@ def contract_system(pattern: Pattern, client: anthropic.Anthropic | None = None)
         candidates=[(c.lattice, c.a) for c in index.candidates] if index else [],
         text=report.text,
         traceable_values=[str(fields[k]) for k in report.used_fields],
+        traceable_fields={k: fields[k] for k in report.used_fields},
     )

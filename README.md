@@ -28,6 +28,43 @@ Two further rules follow from where these systems actually fail:
   lines of a bcc cell, for example, index equally well as simple cubic with
   `a/√2`.
 
+## What the contract guarantees
+
+Guaranteed, by construction and tested in `tests/test_contract_adversarial.py`:
+
+- **Every digit in a report was printed by the renderer from a recorded solver
+  call.** Planner prose is NFKC-normalised and restricted to a small alphabet
+  with no digits, no numerals of any script, no invisible characters, no markup
+  and no operators. The digits of a report are the fields in
+  `Report.used_fields`: solver outputs, plus any solver argument the planner
+  changed, which is validated and recorded with the call.
+- **Values are not transformed.** A placeholder may only ask for a precision
+  (`.Nf`, `.Ng`). A float is always shown to at least three significant figures
+  and never in e-notation; nothing can pad, sign, scale, slice or join values.
+- **Units come from the renderer.** Lengths get Å and angles get °, taken from
+  the field, not from the prose.
+- **Text in square brackets is written by the renderer.** It always states the
+  solver status of every indexing step (or that none was run) and every solver
+  setting moved off its default.
+- **Plans are bounded.** Arguments are typed, finite and inside fixed ranges
+  (`contract.ARG_BOUNDS`); plans have at most eight steps.
+- `Report.provenance` lists every value shown with its field path, full
+  precision value, unit and the solver call that produced it.
+
+Not guaranteed:
+
+- **That the prose describes a value correctly.** A planner can present the
+  second candidate as the best one, or a residual as a lattice parameter.
+- **That the prose is free of unsupported claims** made in words.
+- **That no quantity is spelled in words.** English number words, Roman
+  numerals and digit-like letter tricks are filtered, but this is a filter, not
+  a proof.
+- **That the solvers are right.** The contract proves where a number came from,
+  not that it is correct. On real patterns the current solvers are usually wrong
+  (see "Not done yet").
+
+Related work and how this project is positioned against it: `docs/prior-art.md`.
+
 ## Layout
 
 | Path | Purpose |

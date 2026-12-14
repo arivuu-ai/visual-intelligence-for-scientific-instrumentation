@@ -177,6 +177,8 @@ def run_system(system: System, cases: list[tuple[Pattern, Truth]], workers: int)
         try:
             answer = system(pattern)
         except Exception as e:  # one failed case must not sink the run
+            if getattr(e, "fatal", False):  # no credit, bad key, budget spent: stop the run
+                raise
             return meta | {"error": f"{type(e).__name__}: {e}"}
         return score(answer, truth) | meta | {"text": answer.text}
 
@@ -204,6 +206,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--by-tier", action="store_true", help="also print one table per system by tier")
     ap.add_argument("--systems", default="grounded", help="comma-separated; see above")
     ap.add_argument("--workers", type=int, default=4, help="parallel cases for model systems")
+    ap.add_argument("--max-requests", type=int, default=None, help="API request cap per model system")
+    ap.add_argument("--real", choices=["reference", "all"], help="use the fetched real patterns instead")
     ap.add_argument("--out", type=Path, default=None, help="write per-case JSON here")
     args = ap.parse_args(argv)
 
@@ -211,10 +215,24 @@ def main(argv: list[str] | None = None) -> None:
     tiers = tuple(t.strip() for t in args.tiers.split(",") if t.strip())
     if not tiers or set(tiers) - set(TIERS):
         raise SystemExit(f"--tiers must be chosen from {','.join(TIERS)}")
-    cases = build_cases(args.n, args.seed, tiers)
+    if args.real:
+        from ..datasets import load_real_cases
+
+        cases = load_real_cases(quality=args.real)[: args.n]
+    else:
+        cases = build_cases(args.n, args.seed, tiers)
     all_out = {}
     for name, system in systems.items():
-        rows = run_system(system, cases, 1 if name == "grounded" else args.workers)
+        if name != "grounded":
+            from .. import vlm
+
+            vlm.set_request_limit(args.max_requests)
+        try:
+            rows = run_system(system, cases, 1 if name == "grounded" else args.workers)
+        except Exception as e:
+            if not getattr(e, "fatal", False):
+                raise
+            raise SystemExit(f"[{name}] stopped: {e}") from None
         all_out[name] = {
             "summary": summarise(rows),
             "by_tier": summarise_by_tier(rows),

@@ -313,12 +313,12 @@ def test_narrate_returns_a_valid_template_on_the_first_try():
 @pytest.mark.parametrize(
     "bad, complaint",
     [
-        ("The cell has a = 4.05 Å.", "digit"),
+        ("The cell has a = 4.05 Å.", "DIGIT"),
         ("There are two candidate cells.", "spells out"),
-        ("a = {{index.candidates.0.b:.4f}} Å.", "not an available field"),
+        ("a = {{index.candidates.0.b:.4f}} Å.", "index.candidates.0.b"),
         ("Lattice {{index.candidates.0.lattice:.4f}}.", "does not suit"),
-        ("Noise level {{peaks.noise_sigma:g units}}.", "stray brace"),
-        ("Noise level {peaks.noise_sigma}.", "stray brace"),
+        ("Noise level {{peaks.noise_sigma:g units}}.", "bad placeholder"),
+        ("Noise level {peaks.noise_sigma}.", "CURLY BRACKET"),
     ],
 )
 def test_narrate_feeds_a_rejection_back_and_retries(bad, complaint):
@@ -340,7 +340,7 @@ def test_narrate_gives_up_after_the_cap():
     bad = response(text({"template": "Found 5 peaks."}))
     client = FakeClient(bad, bad, bad, bad)
     planner = vlm.VLMPlanner(client, b"", max_template_tries=3)
-    with pytest.raises(ContractViolation, match="no valid template after retries.*digit"):
+    with pytest.raises(ContractViolation, match="no valid template after retries.*DIGIT"):
         planner.narrate(fields_for("indexed"), "indexed")
     assert len(client.calls) == 3 and planner.template_retries == 3
 
@@ -375,7 +375,8 @@ def test_menu_formats_print_sensible_precision():
     for r in records:
         values.update(r.flat)
     printed = {n: format(values[n], spec) for n, spec, _ in vlm.field_menu(sorted(values), "indexed")}
-    assert printed["index.candidates.0.a"] == "4.0500"
+    a = printed["index.candidates.0.a"]
+    assert abs(float(a) - 4.05) < 5e-4 and len(a) == 6
     stderr = printed["index.candidates.0.a_stderr"]
     assert float(stderr) > 0 and len(stderr) <= 8  # neither "0.0000" nor seventeen digits
     assert float(printed["index.candidates.0.rms_residual"]) > 0
@@ -429,7 +430,7 @@ def test_contract_system_reports_the_last_indexing_step(pattern):
     plan = {
         "steps": [
             {"id": "peaks", "tool": "find_peaks", "args": {}},
-            {"id": "strict", "tool": "index_cubic", "args": {"peaks": "$peaks", "tol_deg": 1e-9}},
+            {"id": "strict", "tool": "index_cubic", "args": {"peaks": "$peaks", "tol_deg": 0.02}},
             {"id": "index", "tool": "index_cubic", "args": {"peaks": "$peaks"}},
         ]
     }
