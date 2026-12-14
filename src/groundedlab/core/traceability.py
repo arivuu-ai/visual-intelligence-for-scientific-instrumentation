@@ -7,8 +7,8 @@ Every numeric token in the report prose gets exactly one class:
   derived      follows from solver outputs by one step of the closed operation
                set below. Nothing outside that set counts.
   constant     given by the task or pure notation: a constant the domain names,
-               exponents, roots, list ordinals, and digits the domain declares
-               to be part of a symbol.
+               a value the task states for this one case, exponents, roots, list
+               ordinals, and digits the domain declares to be part of a symbol.
   unsupported  everything else. This is the hallucination candidate.
 
 With no solver output at all (the bare system) nothing can be backed or derived.
@@ -79,6 +79,11 @@ class Constant:
     rule: str  # name shown in the audit trail
     cue: str  # regex: near these words two decimals are enough to recognise it
     dims: frozenset[str] = frozenset()  # unit dimensions a token may carry and still be it
+    # Stated to the model for one case (see `Domain.case_constants`). Recognised at any
+    # printed precision, but only with its cue close by, before or after, and only where
+    # no solver output backs the token: quoting what was given is neither a measurement
+    # nor an invention.
+    given: bool = False
 
 
 @dataclass(frozen=True, eq=False)
@@ -464,7 +469,8 @@ def classify(
                 (
                     c.rule
                     for c, cue in rules.constant_rx
-                    if (t.unit is None or t.unit in c.dims)
+                    if not c.given
+                    and (t.unit is None or t.unit in c.dims)
                     and _close(float(t.text), c.value, hw)
                     and (
                         decimals >= 3
@@ -482,6 +488,20 @@ def classify(
                 t.rule = "exact" if b.value == float(t.text) else "rounded"
                 s = sentence[t.start]
                 cited[(b.value, s)] = _Value(b.value, b.is_int, b.dim, s)
+                continue
+            given = next(
+                (
+                    c.rule
+                    for c, cue in rules.constant_rx
+                    if c.given
+                    and (t.unit is None or t.unit in c.dims)
+                    and _close(float(t.text), c.value, hw)
+                    and cue.search(text, max(0, t.start - _CUE_REACH), t.end + _CUE_REACH)
+                ),
+                None,
+            )
+            if given:
+                t.cls, t.rule = "constant", given
     if backing:
         operands = list(cited.values())
         contexts = [

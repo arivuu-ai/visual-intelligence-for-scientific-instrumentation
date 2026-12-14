@@ -18,11 +18,11 @@ from __future__ import annotations
 
 import importlib
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Callable, Mapping
 
 from .records import Answer, Case
-from .traceability import GENERIC, ClaimRules
+from .traceability import GENERIC, ClaimRules, Constant
 
 if TYPE_CHECKING:
     from .contract import Planner, Report
@@ -114,6 +114,9 @@ class Domain:
     # file header, say). Appended to the task of the bare and tools systems and to the
     # plan prompt; never shown when a template is written.
     case_text: Callable[[Any], str] | None = None
+    # The same values for the claim classifier, each marked `given=True`: a report that
+    # quotes one is repeating the task, not inventing a number.
+    case_constants: Callable[[Any], tuple[Constant, ...]] | None = None
     integer_fields: frozenset[str] = frozenset()  # leaves holding integers (count is known)
 
     def __post_init__(self) -> None:
@@ -140,6 +143,11 @@ class Domain:
         """The per-sample text, as a paragraph to append to a prompt, or ''."""
         text = self.case_text(sample) if self.case_text else ""
         return f"\n\n{text}" if text else ""
+
+    def claim_rules(self, sample: Any = None) -> ClaimRules:
+        """The domain's vocabulary, with what the task gave for this sample added."""
+        extra = self.case_constants(sample) if self.case_constants and sample is not None else ()
+        return replace(self.claims, constants=(*self.claims.constants, *extra)) if extra else self.claims
 
     def unit(self, key: str) -> str:
         """The renderer's unit suffix for a dotted field name, or ''."""

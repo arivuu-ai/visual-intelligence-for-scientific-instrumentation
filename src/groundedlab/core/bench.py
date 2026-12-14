@@ -40,9 +40,10 @@ def grounded_system(domain: Domain, sample: Any) -> Answer:
     return domain.report_answer(run(domain, domain.benchmark.baseline(), sample))
 
 
-def score(domain: Domain, answer: Answer, truth: Any) -> dict:
-    """The domain's metrics for one case, plus status and traceability."""
-    bench, rules = domain.benchmark, domain.claims
+def score(domain: Domain, answer: Answer, truth: Any, sample: Any = None) -> dict:
+    """The domain's metrics for one case, plus status and traceability. With the
+    sample, values the task gave for it count as constants and not as unsupported."""
+    bench, rules = domain.benchmark, domain.claim_rules(sample)
     metrics = bench.score(answer, truth)
     claims = classify(answer.text, answer.traceable_values, answer.traceable_fields, rules)
     return (
@@ -113,7 +114,7 @@ def run_system(domain: Domain, system: System, cases: list[Case], workers: int) 
             if getattr(e, "fatal", False):  # no credit, bad key, budget spent: stop the run
                 raise
             return meta | {"error": f"{type(e).__name__}: {e}"}
-        return score(domain, answer, case.truth) | meta | {"text": answer.text}
+        return score(domain, answer, case.truth, case.sample) | meta | {"text": answer.text}
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         return list(pool.map(one, cases))

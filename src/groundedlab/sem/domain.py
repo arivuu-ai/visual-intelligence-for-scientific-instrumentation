@@ -16,7 +16,7 @@ from ..core.domain import Domain, FreeTool, Tool, register
 from ..core.records import to_jsonable
 from . import tools
 from .bench import BENCHMARK, SemAnswer
-from .claims import CLAIMS
+from .claims import CLAIMS, case_constants
 from .prompts import PROMPTS, field_menu
 from .tools import Calibration, Segmentation
 from .types import SemImage, SizeDistribution
@@ -237,6 +237,7 @@ SEM = register(
         claims=CLAIMS,
         text_fields=TEXT_FIELDS,
         case_text=case_text,
+        case_constants=case_constants,
         integer_fields=INTEGER_FIELDS,
     )
 )

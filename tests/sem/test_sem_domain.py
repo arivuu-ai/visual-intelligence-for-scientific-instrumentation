@@ -218,6 +218,19 @@ def test_claims_vocabulary():
     assert wrong_unit[0].cls == "unsupported"  # 250 is a pixel length, not a size
 
 
+def test_given_metadata_is_a_constant_for_every_system(cases):
+    sample, truth = cases["measured"].image, cases["measured"].truth
+    text = (f"The pixel size is {sample.pixel_size_nm:.3f} nm per pixel and the scale bar is 1000 nm, "
+            "or 1 µm. I estimate a median diameter of 150 nm.")  # fmt: skip
+    bare = SemAnswer("ambiguous", text, [], None, 45, 150.0, None, None)
+    row = bench.score(SEM, bare, truth, sample)
+    assert (row["claims_constant"], row["claims_unsupported"], row["claims_backed"]) == (3, 1, 0)
+    assert bench.score(SEM, bare, truth)["claims_unsupported"] == 4
+    # A size that happens to equal the bar length is not excused: the cue is not near it.
+    lone = SemAnswer("ambiguous", "The median diameter of the particles in this field is about 1000 nm.", [])
+    assert bench.score(SEM, lone, truth, sample)["claims_unsupported"] == 1
+
+
 def test_unfound_declared_bar_abstains():
     field = disc_field((300, 400), grid_discs((300, 400), 12, 44))
     img = image(field, pixel_size_nm=2.0, scale_bar_nm=200.0, info_strip_rows=0)

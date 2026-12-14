@@ -5,19 +5,19 @@ between 0 and 1) and pct (a percentage written in free text). The solvers
 report fractions, so a percentage in a model's own prose is only backed when
 it repeats one from a solver's reason string.
 
-Not expressible here: the metadata pixel size and declared bar length are task
-constants that differ per case, and `ClaimRules.constants` is fixed per
-domain. They are backed only when a report cites them from a solver field.
-Micrometre values are not matched against nm fields either.
+The metadata pixel size and declared bar length are given to every system as
+text, so `case_constants` declares them per case: quoted next to "pixel size"
+or "scale bar" they are constants, unless a solver field backs the token.
+Micrometre values are not matched against nm fields.
 """
 
 from __future__ import annotations
 
 from dataclasses import fields
 
-from ..core.traceability import ClaimRules
+from ..core.traceability import ClaimRules, Constant
 from .tools import Calibration, Segmentation
-from .types import SizeDistribution
+from .types import SemImage, SizeDistribution
 
 _LEAVES = [f.name for cls in (Calibration, Segmentation, SizeDistribution) for f in fields(cls)]
 _ARGS = {"min_diameter_px": "px", "resolution_limit_px": "px", "min_particles": "count", "threshold_offset": "frac",
@@ -39,6 +39,7 @@ CLAIMS = ClaimRules(
     units=(
         (r"nm\s?/\s?px\b|nm per pixel", "nm_per_px"),
         (r"nm\b|nanomet(?:er|re)s?\b", "nm"),
+        (r"[µμu]m\b|microns?\b|micromet(?:er|re)s?\b", "um"),
         (r"px\b|pixels?\b", "px"),
         (r"%|per\s?cent\b", "pct"),
     ),
@@ -56,3 +57,13 @@ CLAIMS = ClaimRules(
     notation=(("percentile", r"(?i)\bd\s?-?\s?(10|50|90)\b"), ("percentile", r"(?i)\b(10|50|90)\s?th\b")),
     legacy_notation=(r"\bd\s?-?\s?(?:10|50|90)\b",),
 )
+
+
+def case_constants(image: SemImage) -> tuple[Constant, ...]:
+    """What `domain.case_text` states for this image."""
+    size_cue, bar_cue = r"pixel size|per pixel|/\s?px", r"scale bar|\bbar\b"
+    out = [Constant(image.pixel_size_nm, "given pixel size", size_cue, frozenset({"nm_per_px", "nm"}), given=True)]
+    if image.scale_bar_nm:
+        out.append(Constant(image.scale_bar_nm, "given scale bar", bar_cue, frozenset({"nm"}), given=True))
+        out.append(Constant(image.scale_bar_nm / 1000.0, "given scale bar", bar_cue, frozenset({"um"}), given=True))
+    return tuple(out)

@@ -87,6 +87,12 @@ def case_text(log: Log) -> str:
     return f"The bath was set to {log.set_point:.2f} K." if log.set_point is not None else ""
 
 
+def case_constants(log: Log) -> tuple[Constant, ...]:
+    if log.set_point is None:
+        return ()
+    return (Constant(log.set_point, "set point", r"set to|set point", frozenset({"K"}), given=True),)
+
+
 def field_menu(available_fields: list[str], status: str) -> list[tuple[str, str, str]]:
     menu = []
     for name in sorted(available_fields):
@@ -259,5 +265,6 @@ THERMO = Domain(
     ),
     prose_symbols="°",
     case_text=case_text,
+    case_constants=case_constants,
     integer_fields=frozenset({"n_used"}),
 )

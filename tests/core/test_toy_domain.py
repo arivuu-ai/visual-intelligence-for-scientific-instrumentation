@@ -437,6 +437,44 @@ def test_case_text_reaches_every_system_but_not_the_narration(vlm, calm):
     assert "301.25" not in narration and "301.25" not in answer.text
 
 
+def test_values_the_task_gave_are_constants_not_unsupported_and_not_backed(calm):
+    import dataclasses
+
+    set_log = dataclasses.replace(calm, set_point=301.25)
+    truth = make_log("calm", 1)[1]
+    quoted = ThermoAnswer("steady", "The bath was set to 301.25 K and the mean is 305.5 K.", [], None, 305.5)
+    without = bench.score(THERMO, quoted, truth)
+    assert (without["claims_unsupported"], without["claims_constant"]) == (2, 0)
+    row = bench.score(THERMO, quoted, truth, set_log)
+    assert (row["claims_unsupported"], row["claims_constant"], row["claims_backed"]) == (1, 1, 0)
+    assert bench.score(THERMO, quoted, truth, calm)["claims_unsupported"] == 2  # nothing given for this log
+
+    rules = THERMO.claim_rules(set_log)
+    assert THERMO.claim_rules(calm) is THERMO.claims and THERMO.claim_rules() is THERMO.claims
+    assert rules.constants[:-1] == THERMO.claims.constants and rules.constants[-1].given
+    by_token = lambda text, **kw: {c.token: (c.cls, c.rule) for c in classify(text, rules=rules, **kw)}  # noqa: E731
+    # Any precision, cue before or after; but not without the cue, and not in another unit.
+    assert by_token("A 301 K set point.")["301"] == ("constant", "set point")
+    assert by_token("Set to 301.3 K.")["301.3"] == ("constant", "set point")
+    assert by_token("The mean is 301.25 K.")["301.25"][0] == "unsupported"
+    assert by_token("The set point reads 301.25 mm.", fields={})["301.25"][0] == "constant"  # unknown unit text
+    # A solver value that backs the token wins: the report measured it, it did not just repeat it.
+    assert by_token("Set to 301.25 K.", fields={"avg.mean": 301.25})["301.25"] == ("backed", "exact")
+    # The domain's fixed constants keep their own stricter rule.
+    assert by_token("Near the ice point, 273 K.")["273"][0] == "unsupported"
+    assert by_token("Near the ice point, 273.15 K.")["273.15"] == ("constant", "ice point")
+
+
+def test_the_benchmark_runner_passes_the_sample_to_scoring():
+    import dataclasses
+
+    case = THERMO.benchmark.build_cases(1, 0, ("calm",))[0]
+    case = dataclasses.replace(case, sample=dataclasses.replace(case.sample, set_point=290.0))
+    system = lambda log: ThermoAnswer("drifting", "The bath was set to 290 K.", [], None, None)  # noqa: E731
+    (row,) = bench.run_system(THERMO, system, [case], workers=1)
+    assert (row["claims_constant"], row["claims_unsupported"]) == (1, 0)
+
+
 def answer_fields(log):
     plan = Plan((Step("avg", "mean_temperature", {"trim": 0.1}),))
     return contract.available_fields(execute(plan, log))
