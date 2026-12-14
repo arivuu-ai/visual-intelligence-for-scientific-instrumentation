@@ -11,6 +11,9 @@ only. Prose is restricted to a small alphabet with no digits, so every digit in
 a rendered report was printed by the renderer from a recorded solver call.
 Text in square brackets is written by the renderer and cannot be written,
 removed or imitated by the planner: solver status, units, non-default settings.
+
+Nothing here knows an instrument: tools, units and the sample type come from the
+`Domain` passed to every function.
 """
 
 from __future__ import annotations
@@ -20,10 +23,11 @@ import math
 import re
 import unicodedata
 from dataclasses import dataclass, field
-from typing import Any, Callable, Protocol
+from functools import lru_cache
+from typing import Any, Protocol
 
-from .solvers import find_peaks, index_cubic
-from .types import IndexResult, Pattern, PeakList, StepRecord, to_jsonable
+from .domain import Domain, Tool
+from .records import StepRecord, has_status, to_jsonable
 
 MAX_STEPS = 8
 MAX_TEMPLATE_CHARS = 4000
@@ -53,52 +57,13 @@ class Planner(Protocol):
     def narrate(self, available_fields: list[str], status: str) -> str: ...
 
 
-# --- tools -----------------------------------------------------------------
+# --- plan execution ----------------------------------------------------------
 
+# Planner-chosen numbers steer the answer, so each has a (type, low, high) range
+# in `Tool.bounds` inside which the solver still means what its name says.
+# Defaults are read from the solver signatures; any departure is disclosed by
+# `render`.
 _REF = re.compile(r"\$([A-Za-z_]+)")
-
-
-def _tool_find_peaks(ctx: "_Context", **kw: Any) -> PeakList:
-    return find_peaks(ctx.pattern, **kw)
-
-
-def _tool_index_cubic(ctx: "_Context", peaks: PeakList, **kw: Any) -> IndexResult:
-    return index_cubic(peaks, **kw)
-
-
-# name -> (callable, allowed argument names)
-TOOLS: dict[str, tuple[Callable[..., Any], frozenset[str]]] = {
-    "find_peaks": (
-        _tool_find_peaks,
-        frozenset({"min_snr", "baseline_window_deg", "min_separation_deg"}),
-    ),
-    "index_cubic": (_tool_index_cubic, frozenset({"peaks", "tol_deg", "min_peaks", "top_k", "max_unindexed"})),
-}
-
-# Planner-chosen numbers steer the answer, so each has a (type, low, high)
-# range inside which the solver still means what its name says. Defaults are
-# read from the solver signatures; any departure is disclosed by `render`.
-_SOLVERS = {"find_peaks": find_peaks, "index_cubic": index_cubic}
-ARG_BOUNDS: dict[str, dict[str, tuple[type, float, float]]] = {
-    "find_peaks": {
-        "min_snr": (float, 3.0, 100.0),
-        "baseline_window_deg": (float, 1.0, 20.0),
-        "min_separation_deg": (float, 0.05, 2.0),
-    },
-    "index_cubic": {
-        "tol_deg": (float, 0.02, 0.3),
-        "min_peaks": (int, 3, 20),
-        "top_k": (int, 2, 10),  # at least two, so an alternative cell stays visible
-        "max_unindexed": (int, 0, 5),
-    },
-}
-_REF_ARGS = {"index_cubic": {"peaks": PeakList}}  # required, and must be a $reference
-
-
-@dataclass
-class _Context:
-    pattern: Pattern
-    outputs: dict[str, Any] = field(default_factory=dict)
 
 
 def _flatten(prefix: str, obj: Any, out: dict[str, Any]) -> None:
@@ -126,16 +91,18 @@ def _number(where: str, value: Any, kind: type, low: float, high: float) -> floa
     return value
 
 
-def _resolve(step: Step, outputs: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+def _resolve(
+    step: Step, tool: Tool, outputs: dict[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any]]:
     """Validated solver kwargs, and the numeric ones that depart from the default."""
-    allowed, refs = TOOLS[step.tool][1], _REF_ARGS.get(step.tool, {})
+    allowed, refs = {*tool.bounds, *tool.refs}, tool.refs
     if not isinstance(step.args, dict) or not all(isinstance(k, str) for k in step.args):
         raise ContractViolation(f"{step.id}: args must be an object")
     if set(step.args) - allowed or set(refs) - set(step.args):
         raise ContractViolation(
             f"{step.id}: arguments must be within {sorted(allowed)} and include {sorted(refs)}"
         )
-    defaults = inspect.signature(_SOLVERS[step.tool]).parameters
+    defaults = inspect.signature(tool.fn).parameters
     kwargs: dict[str, Any] = {}
     chosen: dict[str, Any] = {}
     for name, value in step.args.items():
@@ -147,30 +114,31 @@ def _resolve(step: Step, outputs: dict[str, Any]) -> tuple[dict[str, Any], dict[
                 )
             kwargs[name] = outputs[m.group(1)]
         else:
-            kwargs[name] = _number(f"{step.id}.{name}", value, *ARG_BOUNDS[step.tool][name])
+            kwargs[name] = _number(f"{step.id}.{name}", value, *tool.bounds[name])
             if kwargs[name] != defaults[name].default:
                 chosen[name] = kwargs[name]
     return kwargs, chosen
 
 
-def execute(plan: Plan, pattern: Pattern) -> list[StepRecord]:
+def execute(domain: Domain, plan: Plan, sample: Any) -> list[StepRecord]:
     steps = getattr(plan, "steps", None)
     if not isinstance(steps, (tuple, list)) or len(steps) > MAX_STEPS:
         raise ContractViolation(f"a plan is a list of at most {MAX_STEPS} steps")
-    ctx = _Context(pattern)
+    outputs: dict[str, Any] = {}
     records: list[StepRecord] = []
     for step in steps:
         if not isinstance(step, Step) or not isinstance(step.id, str):
             raise ContractViolation("plan steps must be Step objects with string ids")
         # Ids are printed in renderer-written text, so they obey the prose rules.
-        if not re.fullmatch(r"[A-Za-z_]{1,24}", step.id) or step.id in ctx.outputs:
+        if not re.fullmatch(r"[A-Za-z_]{1,24}", step.id) or step.id in outputs:
             raise ContractViolation(f"bad or duplicate step id {step.id!r}: letters and _ only")
-        _check_prose(step.id.replace("_", " "))
-        if not isinstance(step.tool, str) or step.tool not in TOOLS:
+        _check_prose(domain, step.id.replace("_", " "))
+        tool = domain.tool(step.tool) if isinstance(step.tool, str) else None
+        if tool is None:
             raise ContractViolation(f"unknown tool {step.tool!r}")
-        kwargs, chosen = _resolve(step, ctx.outputs)
-        output = TOOLS[step.tool][0](ctx, **kwargs)
-        ctx.outputs[step.id] = output
+        kwargs, chosen = _resolve(step, tool, outputs)
+        output = tool.fn(sample, **kwargs) if tool.on_sample else tool.fn(**kwargs)
+        outputs[step.id] = output
         flat: dict[str, Any] = {}
         _flatten(step.id, to_jsonable(output), flat)
         flat.update({f"{step.id}.args.{k}": v for k, v in chosen.items()})
@@ -180,18 +148,19 @@ def execute(plan: Plan, pattern: Pattern) -> list[StepRecord]:
 
 # --- template rules ----------------------------------------------------------
 
-# Prose is checked after NFKC against this alphabet. No digits, no other
-# scripts, no invisible characters, no markup (& < # *), no operators that
-# could sign or combine values (+ / ^ %), and no square brackets: those mark
-# renderer-written text.
-_ALPHABET = frozenset(
+# Prose is checked after NFKC against this alphabet plus the domain's
+# `prose_symbols` (unit glyphs, Greek letters). No digits, no other scripts, no
+# invisible characters, no markup (& < # *), no operators that could sign or
+# combine values (+ / ^ %), and no square brackets: those mark renderer-written
+# text.
+_BASE_ALPHABET = frozenset(
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
-    " \n.,;:!?()'\"-=–—‘’“”Å°±θλαβσχμΔ"
+    " \n.,;:!?()'\"-=–—‘’“”±"
 )
 _PLACEHOLDER = re.compile(r"\{\{(.*?)\}\}", re.DOTALL)
 # Precision only: no fill, width, sign, grouping, %, e or any other transform.
 _BODY = re.compile(r"\s*([A-Za-z_][\w.]*)\s*(?::\s*\.(\d)([fg]))?\s*")
-_BEFORE, _AFTER, _DASHES = {"", *" \n(=±'\"‘“"}, {"", *" \n.,;:!?)'\"’”°Å"}, {*"-–—"}
+_BEFORE, _AFTER, _DASHES = {"", *" \n(=±'\"‘“"}, {"", *" \n.,;:!?)'\"’”"}, {*"-–—"}
 MIN_SIG_FIGS = 3
 
 # Words that state or scale a specific number. Vague quantifiers (several, few,
@@ -214,24 +183,33 @@ _LOOKALIKE = re.compile(
 )
 _SPELLED_OUT = re.compile(r"\b(?:[A-Za-z][ -]){2,}[A-Za-z]\b")  # "s e v e n"
 
-_UNITS = {
-    "Å": {"a", "a_stderr", "d_spacing", "wavelength"},
-    "°": {
-        "two_theta", "two_theta_obs", "two_theta_calc", "rms_residual", "fwhm",
-        "tol_deg", "baseline_window_deg", "min_separation_deg",
-    },
-}
-_UNIT_SUFFIX = {"Å": " Å", "°": "°", "": ""}
+
+@lru_cache(maxsize=None)
+def _alphabet(domain: Domain) -> frozenset[str]:
+    return _BASE_ALPHABET | frozenset(domain.prose_symbols)
 
 
-def _unit(key: str) -> str:
-    leaf = key.rsplit(".", 1)[-1]
-    return next((u for u, leaves in _UNITS.items() if leaf in leaves), "")
+def _symbol(suffix: str) -> str:
+    """A unit as it would read in prose, which is NFKC-normalised before checking."""
+    return unicodedata.normalize("NFKC", suffix.strip())
 
 
-def _check_prose(prose: str) -> None:
+@lru_cache(maxsize=None)
+def _unit_claim(domain: Domain) -> re.Pattern | None:
+    """Matches one of the domain's units written in prose right after a value.
+    A unit that ends in a letter must end the word, so "K" is not found in "Kept"."""
+    symbols = sorted({_symbol(s) for s in domain.units.values()}, key=len, reverse=True)
+    units = [
+        re.escape(s) + ("(?![A-Za-z])" if s[-1].isascii() and s[-1].isalpha() else "")
+        for s in symbols
+    ]
+    return re.compile(f" ?({'|'.join(units)})") if units else None
+
+
+def _check_prose(domain: Domain, prose: str) -> None:
+    alphabet = _alphabet(domain)
     for ch in prose:
-        if ch not in _ALPHABET:
+        if ch not in alphabet:
             name = unicodedata.name(ch, f"U+{ord(ch):04X}")
             raise ContractViolation(f"character outside the prose alphabet: {ch!r} ({name})")
     m = _LOOKALIKE.search(prose)
@@ -250,7 +228,7 @@ def _check_prose(prose: str) -> None:
                 raise ContractViolation(f"template contains a Roman numeral: {word!r}")
 
 
-def _parse(template: str) -> tuple[list[str], list[tuple[str, str]]]:
+def _parse(domain: Domain, template: str) -> tuple[list[str], list[tuple[str, str]]]:
     """Check a template; return its prose pieces and the (key, spec) between them."""
     if not isinstance(template, str) or len(template) > MAX_TEMPLATE_CHARS:
         raise ContractViolation(f"a template is at most {MAX_TEMPLATE_CHARS} characters of text")
@@ -260,7 +238,8 @@ def _parse(template: str) -> tuple[list[str], list[tuple[str, str]]]:
     parts = _PLACEHOLDER.split(unicodedata.normalize("NFKC", template))
     prose, holes = parts[::2], []
     for text in prose:
-        _check_prose(text)
+        _check_prose(domain, text)
+    unit_claim = _unit_claim(domain)
     for i, body in enumerate(parts[1::2]):
         m = _BODY.fullmatch(body)
         if not m:
@@ -273,21 +252,23 @@ def _parse(template: str) -> tuple[list[str], list[tuple[str, str]]]:
         # A value must stand alone: nothing may sign it, extend it or join it to
         # the next value into a new number.
         hole = f"placeholder {{{{{key}}}}}"
-        alone = before[-1:] in _BEFORE and after[:1] in _AFTER
+        # A unit written in the prose may touch its value; it must be the field's own.
+        claimed = unit_claim.match(after) if unit_claim else None
+        glued_unit = claimed is not None and claimed.start(1) == 0
+        alone = before[-1:] in _BEFORE and (after[:1] in _AFTER or glued_unit)
         if not alone or before.rstrip(" ")[-1:] in _DASHES:
             raise ContractViolation(f"{hole} must stand alone, set off by spaces or punctuation")
         if i and not (re.search(r"\s", before) and re.search(r"[A-Za-z]{2}|[±,;]", before)):
             raise ContractViolation(f"{hole} must be separated from the previous one by words")
-        claimed = re.match(r" ?([Å°])", after)
-        if claimed and claimed.group(1) != _unit(key):
+        if claimed and claimed.group(1) != _symbol(domain.unit(key)):
             raise ContractViolation(f"{hole} is not a quantity in {claimed.group(1)}")
         holes.append((key, spec))
     return prose, holes
 
 
-def check_template(template: str) -> None:
+def check_template(domain: Domain, template: str) -> None:
     """Raise ContractViolation unless the template obeys every static rule."""
-    _parse(template)
+    _parse(domain, template)
 
 
 # --- rendering ---------------------------------------------------------------
@@ -325,33 +306,34 @@ def _show(value: Any, spec: str = "") -> str:
     return text.rstrip("0").rstrip(".") if kind == "g" and "." in text else text
 
 
-def render(template: str, records: list[StepRecord]) -> Report:
-    prose, holes = _parse(template)
+def render(domain: Domain, template: str, records: list[StepRecord]) -> Report:
+    prose, holes = _parse(domain, template)
     fields = available_fields(records)
+    unit_claim = _unit_claim(domain)
     used: list[str] = []
 
     def value(key: str, spec: str = "", following: str = "") -> str:
         if key not in fields:
             raise ContractViolation(f"placeholder {{{{{key}}}}} has no solver output")
         used.append(key)
-        unit = _unit(key)
-        # The renderer writes the unit unless the template already has the right one.
-        written = bool(unit) and re.match(f" ?{unit}", following)
-        return _show(fields[key], spec) + ("" if written else _UNIT_SUFFIX[unit])
+        # The renderer writes the unit unless the template already has it; `_parse`
+        # has checked that a unit written there is the right one.
+        written = unit_claim is not None and unit_claim.match(following)
+        return _show(fields[key], spec) + ("" if written else domain.unit(key))
 
     narrative = prose[0] + "".join(
         value(key, spec, prose[i + 1]) + prose[i + 1] for i, (key, spec) in enumerate(holes)
     )
-    # Disclosures the planner cannot omit: the status of every indexing step and
-    # every solver setting it moved off the default.
+    # Disclosures the planner cannot omit: the status of every step that reports
+    # one and every solver setting it moved off the default.
     status = []
     for r in records:
-        if isinstance(r.output, IndexResult):
+        if has_status(r.output):
             reason = f": {value(f'{r.step_id}.reason')}" if r.output.reason else ""
             state = value(f"{r.step_id}.status")
             status.append(f"[solver status of step {r.step_id}: {state}{reason}]")
     chosen = [f"{k} = {value(k)}" for k in fields if ".args." in k]
-    lines = status or ["[solver status: no indexing step was run]"]
+    lines = status or [f"[solver status: {domain.no_status}]"]
     lines.append(narrative)
     if chosen:
         settings = "; ".join(chosen)
@@ -360,19 +342,32 @@ def render(template: str, records: list[StepRecord]) -> Report:
         r.step_id: f"{r.tool}({', '.join(f'{k}={v}' for k, v in r.args.items())})" for r in records
     }
     provenance = [
-        f"[{key} = {fields[key]} {_unit(key)}".rstrip() + f", from {calls[key.split('.')[0]]}]"
+        f"[{key} = {fields[key]} {domain.unit(key).strip()}".rstrip() + f", from {calls[key.split('.')[0]]}]"
         for key in dict.fromkeys(used)
     ]
     return Report("\n".join(lines), tuple(used), tuple(records), narrative, "\n".join(provenance))
 
 
-def run(planner: Planner, pattern: Pattern) -> Report:
+def last_status(records: list[StepRecord]) -> str:
+    """Status of the last step that reports one, or "none"."""
+    return next((r.output.status for r in reversed(records) if has_status(r.output)), "none")
+
+
+def _check_summary(value: Any) -> None:
+    items = value.items() if isinstance(value, dict) else enumerate(value)
+    for key, v in items:
+        if isinstance(v, (dict, list, tuple)):
+            _check_summary(v)
+        elif not isinstance(v, str) or any(ch.isnumeric() for ch in v):
+            raise ValueError(f"planner summary must be non-numeric text, got {key!r}: {v!r}")
+
+
+def run(domain: Domain, planner: Planner, sample: Any) -> Report:
     """Plan, execute, narrate, render. The only path to a report."""
-    # The pattern name is withheld: file names can carry the answer or instructions.
-    summary = {"kind": "powder_xrd", "tools": sorted(TOOLS)}
-    records = execute(planner.plan(summary), pattern)
-    status = next(
-        (r.output.status for r in reversed(records) if isinstance(r.output, IndexResult)), "none"
-    )
-    template = planner.narrate(sorted(available_fields(records)), status)
-    return render(template, records)
+    # The domain's summary withholds the sample's name: file names can carry the
+    # answer or instructions.
+    summary = {**domain.summary(sample), "tools": sorted(t.name for t in domain.tools)}
+    _check_summary(summary)
+    records = execute(domain, planner.plan(summary), sample)
+    template = planner.narrate(sorted(available_fields(records)), last_status(records))
+    return render(domain, template, records)

@@ -1,5 +1,9 @@
-"""Solver-grounded interpretation of powder XRD patterns."""
+"""Solver-grounded reporting for scientific instruments.
 
-from .types import IndexCandidate, IndexResult, Pattern, Peak, PeakList
+`core` holds the instrument-agnostic contract, traceability metric, model systems
+and benchmark runner; each instrument is a `Domain` in its own subpackage.
+"""
 
-__all__ = ["Pattern", "Peak", "PeakList", "IndexCandidate", "IndexResult"]
+from .core.domain import Domain, get_domain, register
+
+__all__ = ["Domain", "get_domain", "register"]

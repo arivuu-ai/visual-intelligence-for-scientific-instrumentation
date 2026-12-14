@@ -6,53 +6,44 @@ Every numeric token in the report prose gets exactly one class:
                (rounding to fewer digits is fine; truncation is not).
   derived      follows from solver outputs by one step of the closed operation
                set below. Nothing outside that set counts.
-  constant     given by the task or pure notation: the wavelength, the 2 in 2θ,
-               the 1 in Kα1, exponents, √2, list ordinals.
+  constant     given by the task or pure notation: a constant the domain names,
+               exponents, roots, list ordinals, and digits the domain declares
+               to be part of a symbol.
   unsupported  everything else. This is the hallucination candidate.
 
 With no solver output at all (the bare system) nothing can be backed or derived.
 
 Operation set for `derived`:
 
-  miller      a bracketed (hkl) triple of single digits. A label, not checked
-              against the solver's own assignment.
-  hkl_sum     an integer 1..100 in a sentence that talks about h²+k²+l², "N ="
-              or Miller indices. Context only: every such integer passes.
-  ratio_seq   k1:k2:...:kn (n >= 3) when solver values exist with v_i ∝ k_i or
-              1/v_i² ∝ k_i to 0.2 % (d-spacings of a cubic cell).
+  ratio_seq   k1:k2:...:kn (n >= 3) when solver values exist with v_i ∝ k_i^p to
+              0.2 %, for a power p the domain allows (p = 1 unless it says otherwise).
   arithmetic  on solver values the report itself cites (the operands of its
               backed tokens), result rounding to the token:
                 one operand, cited anywhere: ×2 ×3 ×4, ÷2 ÷3 ÷4, ×√2 ×√3, ÷√2
-                  ÷√3, √b, and b³ for a token in Å³;
+                  ÷√3, √b, and b^n for a token whose unit the domain declares
+                  to be the n-th power of another;
                 two operands cited in the token's sentence: sum, difference,
                   ratio.
-              A decimal token needs four significant figures
-              (at three, 4.05 Å passes as 5.73/√2). An integer token
-              needs integer operands, an exact result, only ×k, sum or
-              difference, and no unit.
+              A decimal token needs four significant figures (at three, too
+              many unrelated values pass). An integer token needs integer
+              operands, an exact result, only ×k, sum or difference, and no unit.
   count       an integer followed by a count noun that equals the length of a
               list in the text whose members are all backed or derived.
+  (domain)    bracketed labels and integers in a cued sentence, as declared in
+              `ClaimRules.labels` and `ClaimRules.integer_contexts`.
 
 Min, max and range ends of solver values are solver values, so they are `backed`.
 
 False-match risk. A token printed with d decimals matches any solver value within
-0.5·10^-d, so low-precision tokens match by chance. Measured with `chance_match_rate`
-against the full flat output of find_peaks + index_cubic on a synthetic pattern
-(217 to 417 values, 10 to 20 peaks), the share of random numbers that did not come
-out `unsupported`:
-
-  decimals printed      0        1        2        3       4
-  angle, 10-90°      26-39 %   3-6 %    1-2 %   <=0.2 %   ~0
-  length, 2-11 Å      ~60 %   11-13 %   ~2 %   <=0.5 %  <=0.1 %
-
-So a bare integer or a one-decimal length being `backed` is weak evidence, and an
+0.5·10^-d, so low-precision tokens match by chance; `chance_match_rate` measures
+it. A bare integer or a one-decimal value being `backed` is weak evidence, and an
 `unsupported` count is a lower bound for such tokens. To limit this, an integer
 matches a non-integer solver value only when it is >= 10, and integers below 10
 only match solver integers. Units narrow it further when the caller passes `fields`
-(flattened solver output keyed by field name): a token in degrees then cannot match
-a value in Å or a Miller index. Arithmetic adds about one point at two decimals.
+(flattened solver output keyed by field name): a token in one unit then cannot
+match a value of another dimension.
 
-Not seen at all: spelled-out numbers ("five peaks", "twice") and numbers glued to
+Not seen at all: spelled-out numbers ("five items", "twice") and numbers glued to
 letters ("10x").
 """
 
@@ -60,15 +51,120 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from functools import cached_property
 from itertools import combinations
 from numbers import Integral, Real
 from typing import Any, Iterable, Mapping, Sequence
 
-from ..types import CU_KA1
-
 CLASSES = ("backed", "derived", "constant", "unsupported")
-MEASUREMENT_KINDS = frozenset({"angle", "length", "volume", "intensity", "residual"})
+# Roles the core knows itself; a domain adds its own through `ClaimRules`.
+_RESIDUAL_CUE = (
+    r"residuals?|\brms\b|standard error|std\.?\s*err\w*|stderr|uncertaint\w+|±|\+/-|\berrors?\b"
+)
+_COUNT_CUE = r"observed|missing|matched|unobserved|\bfound\b|total of"
+_GENERIC_NOTATION = (
+    ("exponent", r"\^\s*\(?-?(\d)"),
+    ("root", r"(?i)(?:√|sqrt)\s*\(?\s*(\d)(?![\d.])"),
+    ("ordinal", r"(?m)^\s*\(?(\d{1,2})[.)](?=\s)"),
+)
+_POWER_NAMES = {2: "square", 3: "cube"}
+
+
+@dataclass(frozen=True)
+class Constant:
+    """A number the task itself gives, such as an instrument setting."""
+
+    value: float
+    rule: str  # name shown in the audit trail
+    cue: str  # regex: near these words two decimals are enough to recognise it
+    dims: frozenset[str] = frozenset()  # unit dimensions a token may carry and still be it
+
+
+@dataclass(frozen=True, eq=False)
+class ClaimRules:
+    """A domain's vocabulary for classifying numbers.
+
+    `units`, `cues`, `list_units`, constant cues, `integer_contexts` and
+    `legacy_notation` are matched case-insensitively and must not contain capturing
+    groups; `notation` and `labels` are compiled as written."""
+
+    field_dims: Mapping[str, str] = field(default_factory=dict)  # field leaf -> dimension
+    kinds: Mapping[str, str] = field(default_factory=dict)  # measurement role -> dimension
+    units: tuple[tuple[str, str], ...] = ()  # (regex, dimension) of a unit after a number
+    cues: tuple[tuple[str, str], ...] = ()  # (role, regex) of words that precede a number
+    count_nouns: str = "values?"  # regex alternation of nouns that follow a count
+    list_units: str = ""  # regex: unit text allowed between two members of a list
+    constants: tuple[Constant, ...] = ()
+    # (rule, regex): group 1 is a digit that belongs to a symbol, not a quantity.
+    notation: tuple[tuple[str, str], ...] = ()
+    # (rule, regex, kind): a bracketed label; derived whenever solver output exists.
+    labels: tuple[tuple[str, str, str], ...] = ()
+    # (rule, cue regex, largest): integers 1..largest in a sentence matching the cue.
+    integer_contexts: tuple[tuple[str, str, int], ...] = ()
+    ratio_powers: tuple[float, ...] = (1.0,)  # p for which v ∝ k^p makes a sequence
+    powers: Mapping[str, tuple[str, int]] = field(default_factory=dict)  # dim -> (base dim, n)
+    legacy_notation: tuple[str, ...] = ()  # regexes dropped before the legacy count
+
+    @cached_property
+    def measurement_kinds(self) -> frozenset[str]:
+        return frozenset(self.kinds) | {"residual"}
+
+    @cached_property
+    def kind_dims(self) -> dict[str, str]:
+        return {**self.kinds, "count": "count"}
+
+    @cached_property
+    def unit_kinds(self) -> dict[str, str]:
+        return {dim: kind for kind, dim in self.kinds.items()}
+
+    @cached_property
+    def unit_rx(self) -> re.Pattern | None:
+        alternatives = "|".join(f"({rx})" for rx, _ in self.units)
+        return re.compile(rf"\s*(?:{alternatives})", re.I) if alternatives else None
+
+    @cached_property
+    def cue_rx(self) -> re.Pattern:
+        cues = (("residual", _RESIDUAL_CUE), *self.cues, ("count", _COUNT_CUE))
+        return re.compile("|".join(f"(?P<{kind}>{rx})" for kind, rx in cues), re.I)
+
+    @cached_property
+    def count_noun_rx(self) -> re.Pattern:
+        return re.compile(rf"\s+(?:[a-z-]+\s+){{0,2}}?(?:{self.count_nouns})\b")
+
+    @cached_property
+    def list_sep_rx(self) -> re.Pattern:
+        # Text allowed between two members of one list: "1.2, 3.4 and 5.6 <unit>", "a ± b".
+        unit = f"(?:{self.list_units})?" if self.list_units else ""
+        return re.compile(
+            rf"\s*{unit}\s*(?:,\s*(?:and|or)?|;|/|–|—|-|±|\+/-|and|or|to)\s*[≈~]?\s*", re.I
+        )
+
+    @cached_property
+    def notation_rx(self) -> list[tuple[str, re.Pattern]]:
+        return [(rule, re.compile(rx)) for rule, rx in (*self.notation, *_GENERIC_NOTATION)]
+
+    @cached_property
+    def label_rx(self) -> list[tuple[str, re.Pattern, str]]:
+        return [(rule, re.compile(rx), kind) for rule, rx, kind in self.labels]
+
+    @cached_property
+    def context_rx(self) -> list[tuple[str, re.Pattern, int]]:
+        return [(rule, re.compile(rx, re.I), top) for rule, rx, top in self.integer_contexts]
+
+    @cached_property
+    def constant_rx(self) -> list[tuple[Constant, re.Pattern]]:
+        return [(c, re.compile(c.cue, re.I)) for c in self.constants]
+
+    @cached_property
+    def legacy_rx(self) -> list[re.Pattern]:
+        return [re.compile(rx, re.I) for rx in self.legacy_notation]
+
+    def field_dim(self, leaf: str | None) -> str | None:
+        return self.field_dims.get(leaf, "count" if leaf == "count" else None)
+
+
+GENERIC = ClaimRules()
 
 
 @dataclass(frozen=True)
@@ -76,26 +172,12 @@ class Claim:
     token: str
     cls: str  # one of CLASSES
     rule: str  # which rule decided, for audit
-    kind: str | None  # angle | length | volume | intensity | residual | count | index (hkl or N)
+    kind: str | None  # residual | count | a role or label kind of the domain
     context: str  # about 40 characters around the token
-
-    @property
-    def measurement(self) -> bool:
-        return self.kind in MEASUREMENT_KINDS
+    measurement: bool = False  # the token carries a unit or a measurement role
 
 
 # --- what the solvers produced ---------------------------------------------------
-
-_FIELD_DIM = {
-    "two_theta": "deg", "two_theta_obs": "deg", "two_theta_calc": "deg", "fwhm": "deg",
-    "rms_residual": "deg", "residual": "deg",
-    "d_spacing": "ang", "a": "ang", "a_stderr": "ang", "wavelength": "ang",
-    "height": "int", "noise_sigma": "int", "snr": "int",
-    "n_observed": "count", "n_missing": "count", "n_peaks": "count", "count": "count",
-    "hkl": "index",
-}  # fmt: skip
-_KIND_DIM = {"angle": "deg", "length": "ang", "volume": "vol", "intensity": "int", "count": "count"}
-
 
 @dataclass(frozen=True)
 class _Value:
@@ -105,7 +187,9 @@ class _Value:
     sentence: int = -1
 
 
-def _backing(values: Iterable[Any], fields: Mapping[str, Any] | None) -> list[_Value]:
+def _backing(
+    values: Iterable[Any], fields: Mapping[str, Any] | None, rules: ClaimRules
+) -> list[_Value]:
     out: list[_Value] = []
 
     def add(v: Any, dim: str | None) -> None:
@@ -118,13 +202,13 @@ def _backing(values: Iterable[Any], fields: Mapping[str, Any] | None) -> list[_V
         try:
             out.append(_Value(float(s), re.fullmatch(r"-?\d+", s) is not None, dim))
         except ValueError:
-            # A solver-written string (e.g. an abstain reason): its numbers are backed.
+            # A solver-written string (e.g. a status reason): its numbers are backed.
             out.extend(_Value(float(t), t.lstrip("-").isdigit(), None) for t in _NUM.findall(s))
 
     if fields is not None:
         for key, v in fields.items():
             names = [p for p in key.split(".") if not p.isdigit()]
-            add(v, _FIELD_DIM.get(names[-1]) if names else None)
+            add(v, rules.field_dim(names[-1] if names else None))
     else:
         for v in values:
             add(v, None)
@@ -136,44 +220,8 @@ def _backing(values: Iterable[Any], fields: Mapping[str, Any] | None) -> list[_V
 _NUMBER = re.compile(
     r"(?<![\w.])(?:(?<![°º)\]])-)?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?(?![A-Za-z_\d])"
 )
-_MILLER = re.compile(r"[(\[{]\s*\d(?:\s*\d){2}\s*[)\]}]")
 _RATIO = re.compile(r"(?<![\w.:])\d+(?:\s*:\s*\d+){2,}(?![\w:]|\.\d)")
-# Group 1 is the digit that is notation, not a quantity.
-_NOTATION = [
-    ("2theta", re.compile(r"(?<![\w.])(2)\s*(?:θ|-?\s*theta)", re.I)),
-    ("radiation line", re.compile(r"K\s*-?\s*(?:α|alpha|β|beta)\s*-?\s*(\d)", re.I)),
-    ("reciprocal", re.compile(r"(?<![\w.])(1)\s*/\s*(?=d(?![a-z])|λ)")),
-    ("exponent", re.compile(r"\^\s*\(?-?(\d)")),
-    ("root", re.compile(r"(?:√|sqrt)\s*\(?\s*(\d)(?![\d.])", re.I)),
-    ("ordinal", re.compile(r"(?m)^\s*\(?(\d{1,2})[.)](?=\s)")),
-]
-
-_UNIT = re.compile(
-    r"\s*(?:(°|º|deg(?:rees?)?\b)|(Å\s*³|Å\s*\^\s*3|cubic\s+(?:Å|angstroms?))|(Å|angstroms?\b))",
-    re.I,
-)
-_COUNT_NOUN = re.compile(
-    r"\s+(?:[a-z-]+\s+){0,2}?(?:peaks?|lines?|reflections?|candidates?|cells?|lattices?|"
-    r"solutions?|maxima|spikes?|values?|missing|matched|observed|unobserved)\b"
-)
-_CUE = re.compile(
-    r"(?P<residual>residuals?|\brms\b|standard error|std\.?\s*err\w*|stderr|uncertaint\w+|±|"
-    r"\+/-|\berrors?\b)"
-    r"|(?P<intensity>signal-to-noise|\bsnr\b|\bs/n\b|intensit\w+|heights?|noise|counts)"
-    r"|(?P<angle>2\s*θ|2-?theta|angles?|fwhm|widths?|positions?)"
-    r"|(?P<length>\b[ad](?:_\w+)?\s*[=≈~]|d-spacings?|(?:lattice|cell) parameters?|cell edges?)"
-    r"|(?P<count>observed|missing|matched|unobserved|\bfound\b|total of)"
-    r"|(?P<index>\bN\s*[=≈]|l\s*(?:²|\^?\s*2)\s*[=≈])",
-    re.I,
-)
-_WAVELENGTH_CUE = re.compile(r"wavelength|λ|K\s*-?\s*(?:α|alpha)", re.I)
-_HKL_CUE = re.compile(r"h\s*(?:²|\^?\s*2)\s*\+\s*k|\bN\s*=|Miller ind", re.I)
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z(\[])|\n+")
-# Text allowed between two members of one list: "26.93, 31.19 and 44.70°", "a ± b Å".
-_LIST_SEP = re.compile(
-    r"\s*(?:°|º|Å|deg\w*|angstroms?)?\s*(?:,\s*(?:and|or)?|;|/|–|—|-|±|\+/-|and|or|to)\s*[≈~]?\s*",
-    re.I,
-)
 _CUE_REACH = 30
 _ARITHMETIC_SIG_FIGS = 4
 
@@ -183,9 +231,11 @@ class _Token:
     start: int
     end: int
     text: str
-    form: str  # number | miller | ratio | notation
+    form: str  # number | ratio | notation | the rule name of a domain label
+    rules: ClaimRules
     rule: str = ""
-    unit: str | None = None
+    label_kind: str | None = None
+    unit: str | None = None  # a dimension
     cue: str | None = None
     count_noun: bool = False
     cls: str = "unsupported"
@@ -196,41 +246,44 @@ class _Token:
 
     @property
     def kind(self) -> str | None:
-        if self.form == "miller":
-            return "index"
         if self.form != "number":
-            return None
+            return self.label_kind
         if self.cue == "residual":
             return "residual"
         if self.unit:
-            return {"deg": "angle", "ang": "length", "vol": "volume"}[self.unit]
+            return self.rules.unit_kinds.get(self.unit)
         if self.is_int and self.count_noun:
             return "count"
         return self.cue
 
     @property
+    def measurement(self) -> bool:
+        return self.kind in self.rules.measurement_kinds
+
+    @property
     def dim(self) -> str | None:
-        return self.unit or _KIND_DIM.get(self.kind or "")
+        return self.unit or self.rules.kind_dims.get(self.kind or "")
 
 
-def _tokens(text: str) -> list[_Token]:
+def _tokens(text: str, rules: ClaimRules) -> list[_Token]:
     found: list[_Token] = []
     masked = text
 
-    def take(start: int, end: int, lo: int, hi: int, form: str, rule: str = "") -> None:
+    def take(start: int, end: int, form: str, rule: str, kind: str | None = None) -> None:
         nonlocal masked
-        found.append(_Token(start, end, text[start:end], form, rule))
-        masked = masked[:lo] + " " * (hi - lo) + masked[hi:]
+        found.append(_Token(start, end, text[start:end], form, rules, rule, kind))
+        masked = masked[:start] + " " * (end - start) + masked[end:]
 
-    for rule, rx in _NOTATION:
+    for rule, rx in rules.notation_rx:
         for m in list(rx.finditer(masked)):
-            take(m.start(1), m.end(1), m.start(1), m.end(1), "notation", rule)
-    for m in list(_MILLER.finditer(masked)):
-        take(m.start(), m.end(), m.start(), m.end(), "miller", "miller")
+            take(m.start(1), m.end(1), "notation", rule)
+    for rule, rx, kind in rules.label_rx:
+        for m in list(rx.finditer(masked)):
+            take(m.start(), m.end(), rule, rule, kind)
     for m in list(_RATIO.finditer(masked)):
-        take(m.start(), m.end(), m.start(), m.end(), "ratio", "ratio_seq")
+        take(m.start(), m.end(), "ratio", "ratio_seq")
     for m in _NUMBER.finditer(masked):
-        found.append(_Token(m.start(), m.end(), m.group(), "number"))
+        found.append(_Token(m.start(), m.end(), m.group(), "number", rules))
     return sorted(found, key=lambda t: t.start)
 
 
@@ -247,26 +300,26 @@ def _lists(tokens: list[_Token], text: str, form: str) -> list[list[_Token]]:
     """Runs of same-form tokens separated only by list punctuation."""
     runs: list[list[_Token]] = []
     for t in (t for t in tokens if t.form == form):
-        if runs and _LIST_SEP.fullmatch(text, runs[-1][-1].end, t.start):
+        if runs and t.rules.list_sep_rx.fullmatch(text, runs[-1][-1].end, t.start):
             runs[-1].append(t)
         else:
             runs.append([t])
     return runs
 
 
-def _annotate(tokens: list[_Token], text: str, sentence: list[int]) -> None:
+def _annotate(tokens: list[_Token], text: str, sentence: list[int], rules: ClaimRules) -> None:
     """Attach unit, role cue and count noun to number tokens, sharing them along a list."""
     for t in tokens:
         if t.form != "number":
             continue
-        m = _UNIT.match(text, t.end)
+        m = rules.unit_rx.match(text, t.end) if rules.unit_rx else None
         if m:
-            t.unit = "deg" if m.group(1) else "vol" if m.group(2) else "ang"
-        t.count_noun = _COUNT_NOUN.match(text, t.end) is not None
+            t.unit = rules.units[m.lastindex - 1][1]
+        t.count_noun = rules.count_noun_rx.match(text, t.end) is not None
         lo = max(0, t.start - _CUE_REACH)
         while sentence[lo] != sentence[t.start]:
             lo += 1
-        cues = list(_CUE.finditer(text, lo, t.start))
+        cues = list(rules.cue_rx.finditer(text, lo, t.start))
         if cues and not re.search(r"\d", text[cues[-1].end() : t.start]):
             t.cue = cues[-1].lastgroup
     for run in _lists(tokens, text, "number"):
@@ -316,12 +369,12 @@ def _match_backed(t: _Token, backing: list[_Value]) -> _Value | None:
     return best
 
 
-def _ratio_seq(tok: str, backing: list[_Value]) -> bool:
+def _ratio_seq(tok: str, backing: list[_Value], powers: Sequence[float]) -> bool:
     ks = [int(k) for k in re.findall(r"\d+", tok)]
     if min(ks) <= 0:
         return False
     values = [b.value for b in backing if b.value > 0]
-    for power in (1.0, -0.5):  # v ∝ k, or 1/v² ∝ k
+    for power in powers:  # v ∝ k^power
         for first in values:
             wanted = [first * (k / ks[0]) ** power for k in ks[1:]]
             if all(any(abs(v - w) <= 2e-3 * w for v in values) for w in wanted):
@@ -333,7 +386,7 @@ def _arithmetic(t: _Token, sentence: int, cited: list[_Value]) -> str | None:
     x = float(t.text)
     here = [c for c in cited if c.sentence == sentence]
     if t.is_int:
-        if t.kind in MEASUREMENT_KINDS:
+        if t.measurement:
             return None
         ints = [c for c in cited if c.is_int]
         for c in ints:
@@ -349,11 +402,14 @@ def _arithmetic(t: _Token, sentence: int, cited: list[_Value]) -> str | None:
     if _sig_figs(t.text) < _ARITHMETIC_SIG_FIGS:
         return None
     hw, dim = _half_width(t.text), t.dim
+    power = t.rules.powers.get(dim or "")
     for c in cited:
         if c.value <= 0:
             continue
-        if dim == "vol":
-            images = [(c.value**3, "cube")] if c.dim in (None, "ang") else []
+        if power:
+            base, n = power
+            name = _POWER_NAMES.get(n, f"^{n}")
+            images = [(c.value**n, name)] if c.dim in (None, base) else []
         else:
             images = [(math.sqrt(c.value), "sqrt")]
             if _same_dim(dim, c.dim):
@@ -364,7 +420,7 @@ def _arithmetic(t: _Token, sentence: int, cited: list[_Value]) -> str | None:
         for value, name in images:
             if _close(x, value, hw):
                 return name
-    if dim == "vol":
+    if power:
         return None
     for p, q in combinations([c for c in here if c.value > 0], 2):
         if _same_dim(dim, p.dim) and _same_dim(dim, q.dim) and _same_dim(p.dim, q.dim):
@@ -382,18 +438,20 @@ def classify(
     text: str,
     traceable_values: Iterable[Any] = (),
     fields: Mapping[str, Any] | None = None,
-    constants: Sequence[float] = (CU_KA1,),
+    rules: ClaimRules = GENERIC,
 ) -> list[Claim]:
     """Classify every numeric token of `text`.
 
     `traceable_values` are the solver outputs as a flat list. `fields`, when given,
-    replaces it: flattened solver output keyed by field name ("index.candidates.0.a"),
-    which also tells the matcher each value's unit.
+    replaces it: flattened solver output keyed by field name ("step.items.0.size"),
+    which also tells the matcher each value's unit. `rules` is the domain's
+    vocabulary; without it only the generic rules apply.
     """
-    backing = _backing(traceable_values, fields)
-    tokens = _tokens(text)
+    backing = _backing(traceable_values, fields, rules)
+    tokens = _tokens(text, rules)
     sentence = _sentence_of(text)
-    _annotate(tokens, text, sentence)
+    _annotate(tokens, text, sentence, rules)
+    labels = {rule for rule, _, _ in rules.labels}
 
     cited: dict[tuple[float, int], _Value] = {}
     for t in tokens:
@@ -402,13 +460,21 @@ def classify(
         elif t.form == "number":
             hw = _half_width(t.text)
             decimals = -round(math.log10(2 * hw))
-            near_cue = _WAVELENGTH_CUE.search(text, max(0, t.start - _CUE_REACH), t.start)
-            if (
-                t.unit != "deg"
-                and (decimals >= 3 or (decimals == 2 and near_cue))
-                and any(_close(float(t.text), c, hw) for c in constants)
-            ):
-                t.cls, t.rule = "constant", "wavelength"
+            constant = next(
+                (
+                    c.rule
+                    for c, cue in rules.constant_rx
+                    if (t.unit is None or t.unit in c.dims)
+                    and _close(float(t.text), c.value, hw)
+                    and (
+                        decimals >= 3
+                        or (decimals == 2 and cue.search(text, max(0, t.start - _CUE_REACH), t.start))
+                    )
+                ),
+                None,
+            )
+            if constant:
+                t.cls, t.rule = "constant", constant
                 continue
             b = _match_backed(t, backing)
             if b is not None:
@@ -418,26 +484,32 @@ def classify(
                 cited[(b.value, s)] = _Value(b.value, b.is_int, b.dim, s)
     if backing:
         operands = list(cited.values())
-        hkl_sentences = {sentence[m.start()] for m in _HKL_CUE.finditer(text)}
+        contexts = [
+            (rule, {sentence[m.start()] for m in rx.finditer(text)}, top)
+            for rule, rx, top in rules.context_rx
+        ]
         for t in tokens:
-            if t.form == "miller":
+            if t.form in labels:
                 t.cls = "derived"
-            elif t.form == "ratio" and _ratio_seq(t.text, backing):
+            elif t.form == "ratio" and _ratio_seq(t.text, backing, rules.ratio_powers):
                 t.cls = "derived"
             elif t.form == "number" and t.cls == "unsupported":
                 s = sentence[t.start]
-                if (
-                    t.is_int
-                    and 0 < int(t.text) <= 100
-                    and t.kind not in MEASUREMENT_KINDS
-                    and s in hkl_sentences
-                ):
-                    t.cls, t.rule = "derived", "hkl_sum"
+                context = next(
+                    (
+                        rule
+                        for rule, sentences, top in contexts
+                        if t.is_int and 0 < int(t.text) <= top and not t.measurement and s in sentences
+                    ),
+                    None,
+                )
+                if context:
+                    t.cls, t.rule = "derived", context
                 elif rule := _arithmetic(t, s, operands):
                     t.cls, t.rule = "derived", rule
         lengths = {
             len(run)
-            for form in ("number", "miller")
+            for form in ("number", *labels)
             for run in _lists(tokens, text, form)
             if len(run) >= 2 and all(t.cls in ("backed", "derived") for t in run)
         }
@@ -449,7 +521,9 @@ def classify(
     def context(t: _Token) -> str:
         return " ".join(text[max(0, t.start - 20) : t.end + 20].split())
 
-    return [Claim(t.text, t.cls, t.rule or t.cls, t.kind, context(t)) for t in tokens]
+    return [
+        Claim(t.text, t.cls, t.rule or t.cls, t.kind, context(t), t.measurement) for t in tokens
+    ]
 
 
 # --- benchmark rows ---------------------------------------------------------------
@@ -494,6 +568,7 @@ def chance_match_rate(
     decimals: int,
     n: int = 2000,
     seed: int = 0,
+    rules: ClaimRules = GENERIC,
 ) -> dict[str, float]:
     """How often a number unrelated to the solver output is not `unsupported`.
 
@@ -508,7 +583,7 @@ def chance_match_rate(
     hits = dict.fromkeys(CLASSES, 0)
     for _ in range(n):
         fake = f"{rng.uniform(lo, hi):.{decimals}f}"
-        hits[classify(report + " " + template.format(fake), values)[-1].cls] += 1
+        hits[classify(report + " " + template.format(fake), values, rules=rules)[-1].cls] += 1
     return {k: v / n for k, v in hits.items()}
 
 
@@ -517,18 +592,18 @@ def chance_match_rate(
 _NUM = re.compile(r"(?<![\w.])-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?")
 
 
-def _prose(text: str) -> str:
-    """Drop digits that are notation, not quantities: 2θ, Kα1, Miller indices."""
-    text = re.sub(r"\b2\s*(?:θ|-?theta)", "", text, flags=re.IGNORECASE)
-    text = re.sub(r"K\s*(?:α|alpha)\s*[12]", "", text, flags=re.IGNORECASE)
-    return re.sub(r"[(\[{]\s*\d(?:\s*\d){2}\s*[)\]}]", "", text)
+def _prose(text: str, rules: ClaimRules) -> str:
+    """Drop digits the domain declares to be notation, not quantities."""
+    for rx in rules.legacy_rx:
+        text = rx.sub("", text)
+    return text
 
 
-def numbers_in_text(text: str) -> int:
-    return len(_NUM.findall(_prose(text)))
+def numbers_in_text(text: str, rules: ClaimRules = GENERIC) -> int:
+    return len(_NUM.findall(_prose(text, rules)))
 
 
-def untraceable_numbers(answer: Any) -> int:
+def untraceable_numbers(answer: Any, rules: ClaimRules = GENERIC) -> int:
     """Legacy metric: numbers that match no solver output at the printed precision.
 
     Lumps derived values, constants the solver happened not to return and real
@@ -541,7 +616,7 @@ def untraceable_numbers(answer: Any) -> int:
         except ValueError:
             backed.extend(float(t) for t in _NUM.findall(v))
     count = 0
-    for tok in _NUM.findall(_prose(answer.text)):
+    for tok in _NUM.findall(_prose(answer.text, rules)):
         decimals = len(tok.split(".")[1]) if "." in tok and "e" not in tok.lower() else 0
         x = float(tok)
         if not any(

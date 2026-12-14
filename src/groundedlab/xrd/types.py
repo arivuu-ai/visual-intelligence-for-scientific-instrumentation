@@ -6,8 +6,7 @@ never constructs them; only solvers do.
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
-from typing import Any
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -94,28 +93,3 @@ class IndexResult:
     @property
     def best(self) -> IndexCandidate | None:
         return self.candidates[0] if self.candidates else None
-
-
-@dataclass
-class StepRecord:
-    """Provenance for one executed plan step."""
-
-    step_id: str
-    tool: str
-    args: dict[str, Any]
-    output: Any
-    flat: dict[str, Any] = field(default_factory=dict)
-
-
-def to_jsonable(obj: Any) -> Any:
-    if hasattr(obj, "__dataclass_fields__"):
-        return to_jsonable(asdict(obj))
-    if isinstance(obj, dict):
-        return {k: to_jsonable(v) for k, v in obj.items()}
-    if isinstance(obj, (list, tuple)):
-        return [to_jsonable(v) for v in obj]
-    if isinstance(obj, np.ndarray):
-        return obj.tolist()
-    if isinstance(obj, np.generic):
-        return obj.item()
-    return obj
