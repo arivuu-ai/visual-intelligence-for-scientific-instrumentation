@@ -138,8 +138,11 @@ def size_distribution(
     stop, warn = [], []
     if cal.verdict == "mismatch":
         stop.append("calibration: " + cal.reason)
+    elif cal.status == ABSTAIN and image.scale_bar_nm:
+        stop.append("calibration: the metadata declares a scale bar but none could be measured in the image, "
+                    "so the pixel size is unverified")  # fmt: skip
     elif cal.status != MEASURED and image.scale_bar_nm:
-        warn.append("the declared scale bar could not be measured, so the pixel size is unverified")
+        warn.append("the scale bar is not the only bar-like object in the strip, so the pixel size check is uncertain")
     if sens[0] > ABSTAIN_MEDIAN_SENSITIVITY or sens[1] > ABSTAIN_COUNT_SENSITIVITY:
         stop.append(f"unstable: a threshold change of {THRESHOLD_DELTA} moves the median by {sens[0]:.0%} "
                     f"and the count by {sens[1]:.0%}")  # fmt: skip
