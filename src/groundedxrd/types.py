@@ -12,6 +12,7 @@ from typing import Any
 import numpy as np
 
 CU_KA1 = 1.540598  # angstrom
+CU_KA2 = 1.544426
 
 
 @dataclass(frozen=True)
@@ -38,7 +39,7 @@ class Peak:
     d_spacing: float  # angstrom
     height: float  # above baseline
     fwhm: float  # degrees
-    snr: float  # height / noise sigma
+    snr: float  # detection significance: height / local noise sigma, or matched-filter sigma for weak lines
 
 
 @dataclass(frozen=True)
@@ -46,6 +47,8 @@ class PeakList:
     peaks: tuple[Peak, ...]
     noise_sigma: float
     wavelength: float
+    two_theta_range: tuple[float, float] | None = None  # scan limits, if known
+    ka2_stripped: bool = False  # K-alpha2 doublets were detected and removed
 
     @property
     def n_peaks(self) -> int:
@@ -72,6 +75,11 @@ class IndexCandidate:
     n_observed: int
     n_missing: int  # allowed reflections in range with no observed peak
     lines: tuple[IndexedLine, ...]
+    zero_shift: float = 0.0  # degrees 2-theta added to every calculated line; 0 if not needed
+    zero_shift_stderr: float = 0.0
+    n_unindexed: int = 0  # observed peaks this cell does not account for
+    unindexed: tuple[float, ...] = ()  # their 2-theta positions
+    figure_of_merit: float = 0.0  # Smith-Snyder F_N: n_observed / (mean |residual| * n_possible)
 
 
 @dataclass(frozen=True)
