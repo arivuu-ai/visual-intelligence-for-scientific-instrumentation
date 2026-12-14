@@ -5,13 +5,20 @@ each must pass the template check and render against real solver output.
 """
 
 import re
+from functools import partial
 
 import numpy as np
 import pytest
 
-from groundedxrd.contract import Plan, Step, available_fields, check_template, execute, render
-from groundedxrd.synth import make_cubic
-from groundedxrd.types import Pattern
+from groundedlab.core import contract
+from groundedlab.core.contract import Plan, Step, available_fields
+from groundedlab.xrd.domain import XRD
+from groundedlab.xrd.synth import make_cubic
+from groundedlab.xrd.types import Pattern
+
+check_template, execute, render = (
+    partial(f, XRD) for f in (contract.check_template, contract.execute, contract.render)
+)
 
 # LAST stands for the index of the highest-angle peak, which depends on the pattern.
 EXAMPLES = {
@@ -111,12 +118,12 @@ def test_example_template_is_valid_and_renders(status):
 @pytest.mark.parametrize("status", sorted(EXAMPLES))
 def test_example_uses_only_menu_placeholders_and_formats(status):
     pytest.importorskip("anthropic")
-    from groundedxrd import vlm
+    from groundedlab.core import vlm
 
     template, records, _ = rendered_example(status)
     names = sorted(available_fields(records))
-    vlm.check_placeholders(template, names)
-    menu = {(name, spec) for name, spec, _ in vlm.field_menu(names, status)}
+    vlm.check_placeholders(XRD, template, names)
+    menu = {(name, spec) for name, spec, _ in XRD.field_menu(names, status)}
     assert set(vlm._PLACEHOLDER.findall(template)) <= menu
 
 

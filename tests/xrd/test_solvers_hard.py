@@ -10,8 +10,8 @@ import numpy as np
 import pytest
 from hard_cases import CONDITIONS, cubic_lines, evaluate, render
 
-from groundedxrd.solvers import d_from_two_theta, find_peaks, index_cubic
-from groundedxrd.types import IndexCandidate, Peak, PeakList
+from groundedlab.xrd.solvers import d_from_two_theta, find_peaks, index_cubic
+from groundedlab.xrd.types import IndexCandidate, Peak, PeakList
 
 
 def _rng(seed):

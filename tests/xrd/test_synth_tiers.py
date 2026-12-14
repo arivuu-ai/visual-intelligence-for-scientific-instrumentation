@@ -1,15 +1,19 @@
 import json
 import math
 from collections import Counter
+from functools import partial
 
 import numpy as np
 import pytest
 from scipy import signal
 
-from groundedxrd.bench.run import build_cases, main, summarise_by_tier
-from groundedxrd.solvers import two_theta_from_d
-from groundedxrd.structures import CROMER_MANN, PROTOTYPES, Prototype, form_factor, powder_lines
-from groundedxrd.synth import (
+from groundedlab.core import bench
+from groundedlab.core.bench import main
+from groundedlab.xrd.bench import build_cases
+from groundedlab.xrd.domain import XRD
+from groundedlab.xrd.solvers import two_theta_from_d
+from groundedlab.xrd.structures import CROMER_MANN, PROTOTYPES, Prototype, form_factor, powder_lines
+from groundedlab.xrd.synth import (
     CLEAN_SNR,
     CU_KA2,
     LISTED_SNR,
@@ -19,7 +23,9 @@ from groundedxrd.synth import (
     make_cubic,
     make_pattern,
 )
-from groundedxrd.types import CU_KA1
+from groundedlab.xrd.types import CU_KA1
+
+summarise_by_tier = partial(bench.summarise_by_tier, XRD)
 
 Z = {"O": 8, "F": 9, "Na": 11, "Al": 13, "Si": 14, "Cl": 17, "K": 19, "Ca": 20, "Ti": 22,
      "Fe": 26, "Cu": 29, "Sr": 38, "I": 53, "Cs": 55, "W": 74}  # fmt: skip
@@ -265,7 +271,7 @@ def test_build_cases_is_even_deterministic_and_opaque():
 
 def test_benchmark_reports_per_tier(tmp_path, capsys):
     out = tmp_path / "r.json"
-    main(["-n", "6", "--tiers", "clean,ka2", "--by-tier", "--out", str(out)])
+    main(["--domain", "xrd", "-n", "6", "--tiers", "clean,ka2", "--by-tier", "--out", str(out)])
     data = json.loads(out.read_text())["grounded"]
     assert set(data["by_tier"]) == {"clean", "ka2"}
     assert data["by_tier"]["clean"]["n"] == data["by_tier"]["ka2"]["n"] == 3
@@ -273,4 +279,4 @@ def test_benchmark_reports_per_tier(tmp_path, capsys):
     assert "| metric | clean | ka2 |" in capsys.readouterr().out
     assert summarise_by_tier([{"tier": "weak", "error": "x"}]) == {"weak": {"n": 1, "errors": 1}}
     with pytest.raises(SystemExit):
-        main(["-n", "2", "--tiers", "clean,nope"])
+        main(["--domain", "xrd", "-n", "2", "--tiers", "clean,nope"])

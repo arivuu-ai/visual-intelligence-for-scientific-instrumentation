@@ -1,15 +1,22 @@
+from functools import partial
+
 import numpy as np
 import pytest
 
-from groundedxrd.bench.run import Answer, grounded_system, score, summarise
-from groundedxrd.bench.traceability import (
-    aggregate,
-    chance_match_rate,
-    claim_counts,
-    classify,
-    untraceable_numbers,
+from groundedlab.core import bench, traceability
+from groundedlab.core.traceability import aggregate, claim_counts
+from groundedlab.xrd.bench import Answer
+from groundedlab.xrd.domain import XRD
+from groundedlab.xrd.synth import make_cubic
+
+# The classifier and the benchmark with the XRD vocabulary and scorer.
+classify, chance_match_rate, untraceable_numbers = (
+    partial(f, rules=XRD.claims)
+    for f in (traceability.classify, traceability.chance_match_rate, traceability.untraceable_numbers)
 )
-from groundedxrd.synth import make_cubic
+grounded_system, score, summarise = (
+    partial(f, XRD) for f in (bench.grounded_system, bench.score, bench.summarise)
+)
 
 # Solver output for the primitive cell of the smoke run, as flat values (what `tools` records).
 P_PEAKS = [16.9412, 24.0451, 29.5630, 34.2684, 38.4641, 42.3004, 49.2301, 52.4405, 87.4467]

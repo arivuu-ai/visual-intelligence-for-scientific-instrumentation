@@ -11,8 +11,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from groundedxrd.solvers.bragg import allowed_reflections, two_theta_from_d
-from groundedxrd.types import CU_KA1, Pattern
+from groundedlab.xrd.solvers.bragg import allowed_reflections, two_theta_from_d
+from groundedlab.xrd.types import CU_KA1, Pattern
 
 CU_KA2 = 1.544426
 TT_RANGE = (10.0, 90.0)

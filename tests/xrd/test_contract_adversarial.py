@@ -3,25 +3,23 @@ report without a solver having produced it. Every attempt must end in a
 ContractViolation or in a rendering that is safe by construction."""
 
 import re
+from functools import partial
 
 import numpy as np
 import pytest
 
-from groundedxrd.contract import (
-    MAX_STEPS,
-    ContractViolation,
-    Plan,
-    Step,
-    available_fields,
-    check_template,
-    execute,
-    render,
-    run,
+from groundedlab.core import contract
+from groundedlab.core.contract import MAX_STEPS, ContractViolation, Plan, Step, available_fields
+from groundedlab.xrd.domain import XRD
+from groundedlab.xrd.planners import RuleBasedPlanner
+from groundedlab.xrd.solvers import two_theta_from_d
+from groundedlab.xrd.synth import make_cubic
+from groundedlab.xrd.types import CU_KA1, Pattern
+
+# The contract functions take the domain first; these tests are all about XRD.
+check_template, execute, render, run = (
+    partial(f, XRD) for f in (contract.check_template, contract.execute, contract.render, contract.run)
 )
-from groundedxrd.planners import RuleBasedPlanner
-from groundedxrd.solvers import two_theta_from_d
-from groundedxrd.synth import make_cubic
-from groundedxrd.types import CU_KA1, Pattern
 
 A = "index.candidates.0.a"
 COUNT = "peaks.peaks.count"

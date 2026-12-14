@@ -10,14 +10,14 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from groundedxrd.datasets import (
+from groundedlab.xrd.datasets import (
     load_case,
     load_manifest,
     load_real_cases,
     select_cases,
     symmetry_allowed_lines,
 )
-from groundedxrd.io import (
+from groundedlab.xrd.io import (
     CU_KA_MEAN,
     load_rruff,
     load_wide_csv,
@@ -26,12 +26,12 @@ from groundedxrd.io import (
     read_cif_cell,
     wide_csv_columns,
 )
-from groundedxrd.solvers import find_peaks, index_cubic
-from groundedxrd.types import CU_KA1
+from groundedlab.xrd.solvers import find_peaks, index_cubic
+from groundedlab.xrd.types import CU_KA1
 
 FIX = Path(__file__).parent / "fixtures"
 LIB = FIX / "realset" / "raw" / "lib" / "library.csv"
-REPO_DATA = Path(__file__).resolve().parents[1] / "data"
+REPO_DATA = Path(__file__).resolve().parents[2] / "data"
 
 
 # --- formats -------------------------------------------------------------------

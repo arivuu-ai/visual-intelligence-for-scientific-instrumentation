@@ -1,11 +1,20 @@
+from functools import partial
+
 import numpy as np
 import pytest
 
-from groundedxrd.contract import ContractViolation, Plan, Step, check_template, execute, render, run
-from groundedxrd.planners import RuleBasedPlanner
-from groundedxrd.solvers import d_from_two_theta, find_peaks, index_cubic, two_theta_from_d
-from groundedxrd.synth import make_cubic
-from groundedxrd.types import Peak, PeakList
+from groundedlab.core import contract
+from groundedlab.core.contract import ContractViolation, Plan, Step
+from groundedlab.xrd.domain import XRD
+from groundedlab.xrd.planners import RuleBasedPlanner
+from groundedlab.xrd.solvers import d_from_two_theta, find_peaks, index_cubic, two_theta_from_d
+from groundedlab.xrd.synth import make_cubic
+from groundedlab.xrd.types import Peak, PeakList
+
+# The contract functions take the domain first; these tests are all about XRD.
+check_template, execute, render, run = (
+    partial(f, XRD) for f in (contract.check_template, contract.execute, contract.render, contract.run)
+)
 
 
 def test_bragg_round_trip():
