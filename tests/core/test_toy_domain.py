@@ -139,6 +139,21 @@ def test_units_come_from_the_renderer_whatever_the_alphabet(calm):
     assert render("{{avg.n_used}} Kept.", records).narrative[:2].isdigit()
 
 
+def test_a_unit_matches_its_compatibility_spelling_in_prose(calm):
+    # Prose is NFKC-normalised, which turns the micro sign into Greek mu; the unit
+    # the renderer appends is the domain's own spelling.
+    import dataclasses
+
+    micro = dataclasses.replace(THERMO, units={"mean": " \u00b5m"}, prose_symbols="\u03bc")
+    records = contract.execute(micro, AVG, calm)
+    assert contract.render(micro, "Size {{avg.mean:.1f}}.", records).narrative.endswith(" \u00b5m.")
+    for typed in ("\u00b5m", "\u03bcm"):
+        text = contract.render(micro, "Size {{avg.mean:.1f}} " + typed + ".", records).narrative
+        assert text.endswith(" \u03bcm.") and text.count("m.") == 1
+    with pytest.raises(ContractViolation, match="not a quantity"):
+        contract.check_template(micro, "Used {{avg.n_used}} \u00b5m.")
+
+
 @pytest.mark.parametrize(
     "template",
     [
