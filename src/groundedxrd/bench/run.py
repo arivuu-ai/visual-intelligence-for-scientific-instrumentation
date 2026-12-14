@@ -14,11 +14,10 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 import numpy as np
 
@@ -26,6 +25,13 @@ from ..contract import Report, available_fields, run
 from ..planners import RuleBasedPlanner
 from ..synth import TIERS, Truth, make_pattern
 from ..types import IndexResult, Pattern, PeakList
+from .traceability import (
+    aggregate,
+    claim_counts,
+    classify,
+    numbers_in_text,
+    untraceable_numbers,
+)
 
 
 @dataclass
@@ -35,6 +41,8 @@ class Answer:
     candidates: list[tuple[str, float]]  # (lattice, a), ranked
     text: str
     traceable_values: list[str]  # formatted numbers backed by a solver record
+    # The same values keyed by solver field name, when known: makes matching unit-aware.
+    traceable_fields: dict[str, Any] | None = None
 
 
 System = Callable[[Pattern], Answer]
@@ -51,37 +59,8 @@ def grounded_system(pattern: Pattern) -> Answer:
         candidates=[(c.lattice, c.a) for c in index.candidates],
         text=report.text,
         traceable_values=[str(fields[k]) for k in report.used_fields],
+        traceable_fields={k: fields[k] for k in report.used_fields},
     )
-
-
-_NUM = re.compile(r"(?<![\w.])-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?")
-
-
-def _prose(text: str) -> str:
-    """Drop digits that are notation, not quantities: 2θ, Kα1, Miller indices."""
-    text = re.sub(r"\b2\s*(?:θ|-?theta)", "", text, flags=re.IGNORECASE)
-    text = re.sub(r"K\s*(?:α|alpha)\s*[12]", "", text, flags=re.IGNORECASE)
-    return re.sub(r"[(\[{]\s*\d(?:\s*\d){2}\s*[)\]}]", "", text)
-
-
-def untraceable_numbers(answer: Answer) -> int:
-    """Numbers in the text that match no solver output at the printed precision."""
-    backed = []
-    for v in answer.traceable_values:
-        try:
-            backed.append(float(v))
-        except ValueError:
-            # A solver-written string (e.g. an abstain reason): its numbers are backed.
-            backed.extend(float(t) for t in _NUM.findall(v))
-    count = 0
-    for tok in _NUM.findall(_prose(answer.text)):
-        decimals = len(tok.split(".")[1]) if "." in tok and "e" not in tok.lower() else 0
-        x = float(tok)
-        if not any(
-            abs(x - b) <= 0.5 * 10.0**-decimals + 1e-12 or f"{b:.3g}" == tok for b in backed
-        ):
-            count += 1
-    return count
 
 
 def score(answer: Answer, truth: Truth, match_tol: float = 0.05) -> dict:
@@ -113,8 +92,8 @@ def score(answer: Answer, truth: Truth, match_tol: float = 0.05) -> dict:
         "confident_wrong": answer.status == "indexed" and not top1,
         "a_abs_err": abs(answer.candidates[0][1] - truth.a) if top1 else float("nan"),
         "untraceable_numbers": untraceable_numbers(answer),
-        "numbers_in_text": len(_NUM.findall(_prose(answer.text))),
-    }
+        "numbers_in_text": numbers_in_text(answer.text),
+    } | claim_counts(classify(answer.text, answer.traceable_values, answer.traceable_fields))
 
 
 def build_cases(
@@ -165,7 +144,7 @@ def summarise(rows: list[dict]) -> dict:
         "numbers_in_text": numbers,
         "untraceable_numbers": untraceable,
         "untraceable_rate": untraceable / numbers if numbers else 0.0,
-    }
+    } | aggregate(ok)
 
 
 def summarise_by_tier(rows: list[dict]) -> dict[str, dict]:

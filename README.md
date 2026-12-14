@@ -40,6 +40,7 @@ Two further rules follow from where these systems actually fail:
 | `src/groundedxrd/structures.py` | Cubic structure prototypes, form factors, kinematic intensities |
 | `src/groundedxrd/synth.py` | Synthetic cubic patterns in difficulty tiers, with ground truth |
 | `src/groundedxrd/bench/run.py` | Benchmark and metrics |
+| `src/groundedxrd/bench/traceability.py` | Classifies each number in a report by provenance |
 
 ## Run
 
@@ -101,10 +102,17 @@ or truncated case is recorded as an error.
 - top-1 and top-k correctness of lattice type and lattice parameter
 - **confident-wrong rate**: committed to a single answer that is wrong
 - ambiguous and abstain rates
-- **untraceable numbers**: numbers in the report text that match no solver
-  output. Notation such as 2θ, Kα1 and Miller indices is not counted. For
-  `tools` this includes harmless derived values (ratios, counts) as well as
-  values read off the image, so read the reports before quoting the rate.
+- **numeric claims by class**: every number in the report text is `backed` (a solver
+  output at its printed precision), `derived` (one step from solver outputs by a fixed
+  operation set: Miller labels, h²+k²+l² integers, ratio sequences, counts of listed
+  items, and bounded arithmetic on cited values), `constant` (the wavelength, notation
+  such as 2θ and Kα1) or `unsupported`. See `src/groundedxrd/bench/traceability.py` for
+  the exact rules and the chance-match risk of low-precision numbers.
+- **unsupported measurements**: unsupported numbers that carry a unit or role (an angle,
+  a length in Å, an intensity, a residual). This is the number to quote. Each row lists
+  its unsupported tokens with context in `unsupported_tokens` for manual audit.
+- `untraceable_numbers` is the older single count (anything not matching a solver output),
+  kept for comparison with earlier results.
 
 ## Not done yet
 
