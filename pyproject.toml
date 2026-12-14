@@ -14,6 +14,7 @@ dependencies = ["numpy>=1.24", "scipy>=1.10"]
 [project.optional-dependencies]
 dev = ["pytest>=7"]
 vlm = ["anthropic>=0.86", "matplotlib>=3.7"]
+sem = ["scikit-image>=0.22", "Pillow>=10"]
 
 [project.scripts]
 groundedlab-bench = "groundedlab.core.bench:main"

@@ -97,50 +97,50 @@ STATUS_GUIDANCE = {
 
 _CAL = (
     ("verdict", "", "outcome of the scale bar check as a word (consistent, mismatch or unchecked)"),
-    ("bar_length_px", ".4g", "length of the drawn scale bar as measured in the image, in pixels"),
-    ("pixel_size_nm", ".4g", "pixel size stated in the metadata, in nanometres per pixel"),
-    ("declared_bar_length_nm", ".4g", "scale bar length stated in the metadata, in nanometres"),
-    ("implied_bar_length_nm", ".4g", "measured bar length times the metadata pixel size, in nanometres"),
-    ("mismatch_fraction", ".2g", "relative disagreement between implied and declared bar length, as a fraction"),
+    ("bar_length_px", ".0f", "length of the drawn scale bar as measured in the image, in pixels"),
+    ("pixel_size_nm", ".3f", "pixel size stated in the metadata, in nanometres per pixel"),
+    ("declared_bar_length_nm", ".0f", "scale bar length stated in the metadata, in nanometres"),
+    ("implied_bar_length_nm", ".0f", "measured bar length times the metadata pixel size, in nanometres"),
+    ("mismatch_fraction", ".3f", "relative disagreement between implied and declared bar length, as a fraction"),
 )
 _SEG = (
     ("n_particles", "", "number of particles segmented, those cut by the frame included"),
     ("n_touching_border", "", "number of segmented particles cut by the frame"),
     ("n_split_blobs", "", "number of merged-looking regions that were cut into separate particles"),
     ("n_unresolved_features", "", "number of bright spots too small or faint to segment"),
-    ("contrast_to_noise", ".3g", "particle to substrate contrast in units of the substrate noise"),
-    ("foreground_fraction", ".2g", "fraction of the field covered by particles"),
+    ("contrast_to_noise", ".1f", "particle to substrate contrast in units of the substrate noise"),
+    ("foreground_fraction", ".3f", "fraction of the field covered by particles"),
 )
 _SIZES = (
-    ("median_diameter_nm", ".3g", "median equivalent circular diameter, in nanometres"),
-    ("median_diameter_stderr_nm", ".2g", "bootstrap standard error of that median, in nanometres"),
-    ("mean_diameter_nm", ".3g", "mean equivalent circular diameter, in nanometres"),
-    ("std_diameter_nm", ".3g", "standard deviation of the diameters, in nanometres"),
-    ("d10_nm", ".3g", "lower decile of the diameters, in nanometres"),
-    ("d90_nm", ".3g", "upper decile of the diameters, in nanometres"),
+    ("median_diameter_nm", ".0f", "median equivalent circular diameter, in nanometres"),
+    ("median_diameter_stderr_nm", ".0f", "bootstrap standard error of that median, in nanometres"),
+    ("mean_diameter_nm", ".0f", "mean equivalent circular diameter, in nanometres"),
+    ("std_diameter_nm", ".0f", "standard deviation of the diameters, in nanometres"),
+    ("d10_nm", ".0f", "lower decile of the diameters, in nanometres"),
+    ("d90_nm", ".0f", "upper decile of the diameters, in nanometres"),
 )
 _COUNTS = (
     ("n_used", "", "number of whole particles the statistics are over"),
     ("n_excluded_border", "", "number of particles left out because the frame cuts them"),
 )
 _CHECKS = (
-    ("threshold_sensitivity_median_fraction", ".2g",
+    ("threshold_sensitivity_median_fraction", ".3f",
      "relative change of the median when the threshold is perturbed, as a fraction"),
     ("calibration_verdict", "", "outcome of the scale bar check as a word"),
 )  # fmt: skip
 _DOUBTS = (
     ("reason", "", "the solver's own statement of why it did not commit"),
     ("n_excluded_small", "", "number of particles left out as too small to size"),
-    ("border_excluded_fraction", ".2g", "fraction of the particles found that the frame cuts"),
-    ("border_bias_fraction", ".2g",
+    ("border_excluded_fraction", ".3f", "fraction of the particles found that the frame cuts"),
+    ("border_bias_fraction", ".3f",
      "relative shift of the median when corrected for the particles the frame cuts, as a fraction"),
-    ("split_fraction", ".2g", "fraction of the particles used that were cut out of touching groups"),
-    ("low_solidity_fraction", ".2g", "fraction of the particles used whose outline is concave, so possibly merged"),
-    ("near_resolution_fraction", ".2g", "fraction of the features found that are too few pixels across to size"),
-    ("shape_outlier_fraction", ".2g", "fraction of the particles used that are far less round than the rest"),
-    ("threshold_sensitivity_count_fraction", ".2g",
+    ("split_fraction", ".3f", "fraction of the particles used that were cut out of touching groups"),
+    ("low_solidity_fraction", ".3f", "fraction of the particles used whose outline is concave, so possibly merged"),
+    ("near_resolution_fraction", ".3f", "fraction of the features found that are too few pixels across to size"),
+    ("shape_outlier_fraction", ".3f", "fraction of the particles used that are far less round than the rest"),
+    ("threshold_sensitivity_count_fraction", ".3f",
      "relative change of the particle count when the threshold is perturbed, as a fraction"),
-    ("contrast_to_noise", ".3g", "particle to substrate contrast in units of the substrate noise"),
+    ("contrast_to_noise", ".1f", "particle to substrate contrast in units of the substrate noise"),
 )  # fmt: skip
 
 
