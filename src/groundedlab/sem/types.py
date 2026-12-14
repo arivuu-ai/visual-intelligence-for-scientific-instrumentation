@@ -104,7 +104,8 @@ class ParticleSet:
 
 @dataclass(frozen=True)
 class SizeDistribution:
-    """Number-weighted distribution of equivalent circular diameters.
+    """Number-weighted distribution of equivalent circular diameters of the
+    particles that lie wholly inside the field.
 
     All sizes are zero when `status` is "abstain"; the diagnostics stay filled.
     """
@@ -126,6 +127,8 @@ class SizeDistribution:
     d90_nm: float
     d90_stderr_nm: float
     median_diameter_px: float
+    border_corrected_median_diameter_nm: float  # Miles-Lantuejoul weighted
+    border_bias_fraction: float  # |corrected - plain| / plain
     # diagnostics behind the status
     border_excluded_fraction: float
     split_fraction: float  # particles used that came out of a split blob

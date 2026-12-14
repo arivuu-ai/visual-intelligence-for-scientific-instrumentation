@@ -16,6 +16,7 @@ MIN_FOR_ANY_RESULT = 5  # fewer particles than this: abstain
 MAX_MEDIAN_SENSITIVITY = 0.05
 MAX_COUNT_SENSITIVITY = 0.05
 MAX_BORDER_FRACTION = 0.3
+MAX_BORDER_BIAS = 0.03  # relative shift of the median under border correction
 MAX_SPLIT_FRACTION = 0.25
 MAX_LOW_SOLIDITY_FRACTION = 0.1
 MAX_NEAR_RESOLUTION_FRACTION = 0.1
@@ -41,8 +42,8 @@ def _stats(d: np.ndarray, w: np.ndarray) -> np.ndarray:
                      weighted_quantile(d, w, 0.9)])  # fmt: skip
 
 
-def _select(ps: ParticleSet, min_diameter_px: float, border_correction: bool):
-    """Interior particles at or above the minimum size, with Miles-Lantuejoul
+def _select(ps: ParticleSet, min_diameter_px: float):
+    """Whole particles at or above the minimum size, with Miles-Lantuejoul
     weights: a particle of bounding box (bh, bw) fits wholly inside the field
     with probability proportional to (H - bh)(W - bw), so large particles are
     under-represented among the uncut ones by exactly that factor."""
@@ -50,7 +51,7 @@ def _select(ps: ParticleSet, min_diameter_px: float, border_correction: bool):
     used = [p for p in inner if p.equivalent_diameter_px >= min_diameter_px]
     d = np.array([p.equivalent_diameter_px for p in used])
     room = np.array([(ps.field_height_px - p.bbox_height_px) * (ps.field_width_px - p.bbox_width_px) for p in used])
-    w = 1.0 / np.maximum(room, 1.0) if border_correction else np.ones(len(used))
+    w = 1.0 / np.maximum(room, 1.0)
     return inner, used, d, w * len(used) / w.sum() if len(used) else w
 
 
@@ -60,13 +61,15 @@ def size_distribution(
     min_diameter_px: float = 6.0,
     min_particles: int = 30,
     resolution_limit_px: float = 10.0,
-    border_correction: bool = True,
 ) -> SizeDistribution:
-    """Number-weighted statistics of equivalent circular diameter in nm.
+    """Number-weighted statistics of equivalent circular diameter in nm, over
+    the particles that lie wholly inside the field.
 
-    Particles cut by the frame are excluded and the rest re-weighted for the
-    bias that causes (`border_correction`). Standard errors are bootstrap
-    estimates over particles and do not include calibration or threshold error.
+    Leaving out particles cut by the frame favours small ones. The median
+    re-weighted for that is reported as `border_corrected_median_diameter_nm`
+    and its relative distance from the plain median as `border_bias_fraction`.
+    Standard errors are bootstrap estimates over particles and do not include
+    calibration or threshold error.
 
     min_diameter_px: smaller particles are excluded. Safe range 4 to 20.
     min_particles: below this count the result is at best ambiguous. Safe
@@ -77,7 +80,7 @@ def size_distribution(
     ps = particles
     cal = check_calibration(image)
     px_nm = float(image.pixel_size_nm)
-    inner, used, d, w = _select(ps, min_diameter_px, border_correction)
+    inner, used, d, w = _select(ps, min_diameter_px)
     n_border = ps.n_particles - len(inner)
     diag = dict(
         n_used=len(used), n_excluded_border=n_border, n_excluded_small=len(inner) - len(used), pixel_size_nm=px_nm,
@@ -94,8 +97,10 @@ def size_distribution(
     )  # fmt: skip
     names = ("mean_diameter", "median_diameter", "std_diameter", "d10", "d90")
 
-    def result(values, errors, sens, status, reason):
+    def result(values, errors, sens, status, reason, corrected=0.0):
         nm = {f"{k}_nm": float(v * px_nm) for k, v in zip(names, values)}
+        nm["border_corrected_median_diameter_nm"] = float(corrected * px_nm)
+        nm["border_bias_fraction"] = float(abs(corrected - values[1]) / values[1]) if values[1] else 0.0
         nm |= {f"{k}_stderr_nm": float(e * px_nm) for k, e in zip(names, errors)}
         nm |= {"d50_nm": nm["median_diameter_nm"], "d50_stderr_nm": nm["median_diameter_stderr_nm"]}
         return SizeDistribution(
@@ -110,17 +115,20 @@ def size_distribution(
     if len(used) < MIN_FOR_ANY_RESULT:
         return result(zero, zero, (0, 0), ABSTAIN, f"only {len(used)} whole particles; too few for statistics")
 
-    values = _stats(d, w)
+    one = np.ones(len(d))
+    values = _stats(d, one)
+    corrected = weighted_quantile(d, w, 0.5)
+    bias = abs(corrected - values[1]) / values[1]
     rng = np.random.default_rng(0)
     idx = rng.integers(0, len(d), (N_BOOTSTRAP, len(d)))
-    errors = np.std([_stats(d[i], w[i]) for i in idx], axis=0, ddof=1)
+    errors = np.std([_stats(d[i], one) for i in idx], axis=0, ddof=1)
 
     # repeat the segmentation with the threshold moved either way
     medians, counts = [values[1]], [len(used)]
     for delta in (-THRESHOLD_DELTA, THRESHOLD_DELTA):
         other = segment_particles(image, ps.threshold_offset + delta, ps.min_diameter_px, ps.split_neck_ratio)
-        _, u, dd, ww = _select(other, min_diameter_px, border_correction)
-        medians.append(weighted_quantile(dd, ww, 0.5) if len(u) else 0.0)
+        _, u, dd, _ = _select(other, min_diameter_px)
+        medians.append(float(np.median(dd)) if len(u) else 0.0)
         counts.append(len(u))
     sens = (np.ptp(medians) / values[1], np.ptp(counts) / len(used))
 
@@ -142,8 +150,9 @@ def size_distribution(
         warn.append(f"{near:.0%} of particles are under {resolution_limit_px:g} px across; the fine tail is unreliable")
     if len(used) < min_particles:
         warn.append(f"only {len(used)} whole particles (fewer than {min_particles})")
-    if diag["border_excluded_fraction"] > MAX_BORDER_FRACTION:
-        warn.append(f"{diag['border_excluded_fraction']:.0%} of particles are cut by the frame")
+    if diag["border_excluded_fraction"] > MAX_BORDER_FRACTION or bias > MAX_BORDER_BIAS:
+        warn.append(f"{diag['border_excluded_fraction']:.0%} of particles are cut by the frame; correcting for "
+                    f"that moves the median by {bias:.1%}")  # fmt: skip
     if diag["split_fraction"] > MAX_SPLIT_FRACTION:
         warn.append(f"{diag['split_fraction']:.0%} of particles were cut out of touching groups")
     if diag["low_solidity_fraction"] > MAX_LOW_SOLIDITY_FRACTION:
@@ -153,5 +162,5 @@ def size_distribution(
     if stop:  # an abstention carries no sizes a report could print
         return result(zero, zero, sens, ABSTAIN, "; ".join(stop))
     if warn:
-        return result(values, errors, sens, AMBIGUOUS, "; ".join(warn))
-    return result(values, errors, sens, MEASURED, "")
+        return result(values, errors, sens, AMBIGUOUS, "; ".join(warn), corrected)
+    return result(values, errors, sens, MEASURED, "", corrected)

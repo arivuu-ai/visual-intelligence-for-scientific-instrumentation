@@ -23,18 +23,23 @@ STRIP_GAP_ROWS = 12  # rows of bar or text tolerated between flat strip rows
 def find_info_strip(image: SemImage) -> int:
     """Row where the annotation strip starts (image height if there is none).
 
-    A strip is drawn digitally: most of each row sits at exactly one grey
-    level, the same in every row. Micrograph rows never do, unless the
-    substrate is clipped to pure black or white; pass `info_strip_rows` then.
+    A strip is drawn digitally: most of each row sits at one grey level, the
+    same in every row, with no pixel-to-pixel noise. Micrograph rows are not
+    like that unless the substrate is clipped to pure black or white; pass
+    `info_strip_rows` then.
     """
     px = image.pixels
     h = px.shape[0]
     if image.info_strip_rows is not None:
         return h - image.info_strip_rows
-    span = float(px.max()) - float(px.min())
-    tol = 1.0 if px.dtype.kind in "ui" else 0.005 * span
-    level = float(np.median(px[-1]))
-    flat = np.mean(np.abs(px.astype(float) - level) <= tol, axis=1) >= 0.6
+    x = px.astype(float)
+    span = float(x.max() - x.min())
+    integer = px.dtype.kind in "ui"
+    level = float(np.median(x[-1]))
+    at_level = np.mean(np.abs(x - level) <= (3.0 if integer else 0.01 * span), axis=1) >= 0.6
+    noiseless = np.mean(np.abs(np.diff(x, axis=1)) <= (0.0 if integer else 1e-4 * span), axis=1) >= 0.6
+    flat = at_level & noiseless
+    tol = 1.0 if integer else 0.005 * span
     top, gap = h, 0
     for r in range(h - 1, -1, -1):
         if flat[r]:
