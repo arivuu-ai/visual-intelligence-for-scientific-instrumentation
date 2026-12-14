@@ -1,6 +1,7 @@
 # groundedlab
 
-Solver-grounded interpretation of powder XRD patterns. A language or
+Solver-grounded reporting for scientific instruments: powder XRD patterns and SEM
+particle sizing so far. A language or
 vision-language model may choose which analysis to run and how to describe the
 outcome, but it never writes a number: every quantity in a report is produced
 by a deterministic solver and carries a record of the call that produced it.
@@ -93,6 +94,13 @@ The package is an instrument-agnostic core plus one subpackage per instrument.
 | `src/groundedlab/xrd/io.py` | Loaders: xy, wide CSV, RRUFF, CIF cells |
 | `src/groundedlab/xrd/datasets.py` | Real measured patterns with reference cells |
 | `data/manifest.json`, `scripts/` | Real-data manifest, fetch and evaluation scripts |
+| `src/groundedlab/sem/domain.py` | The SEM particle-sizing domain: tools, bounds, units, image, free-form tools, answer schema |
+| `src/groundedlab/sem/tools.py` | The solvers as the contract sees them: scalar outputs only |
+| `src/groundedlab/sem/prompts.py`, `claims.py`, `bench.py`, `planners.py` | SEM prompt sentences and field menu, traceability rules, benchmark and scorer, rule-based planner |
+| `src/groundedlab/sem/solvers/` | Scale-bar check, particle segmentation, size distribution with stability checks |
+| `src/groundedlab/sem/synth.py` | Synthetic micrographs in difficulty tiers, with ground truth |
+| `src/groundedlab/sem/io.py` | Loader for TIFF/PNG micrographs; pixel size is passed in, nothing is read off the picture |
+| `scripts/sweep_sem.py` | SEM solver sweep over the tiers and over nuisance outside them (`--stress`) |
 
 ## Run
 
@@ -102,6 +110,8 @@ pytest
 groundedlab-bench --domain xrd -n 150 --out results/synth.json   # offline, no model
 groundedlab-bench --domain xrd -n 150 --by-tier                  # one column per difficulty tier
 groundedlab-bench --domain xrd -n 60 --tiers ka2,two_phase       # only some tiers
+pip install -e ".[dev,sem]"                                      # SEM needs scikit-image and Pillow
+groundedlab-bench --domain sem -n 100 --by-tier                  # SEM particle sizing, rule-based baseline
 ```
 
 ## Synthetic tiers
@@ -125,6 +135,69 @@ lists the lines of all phases that stand at least two sigma above the noise;
 `truth.phases` holds every phase with all its lines and heights. KCl-type and
 CsI-type cases are scored against the true cell even though their superlattice
 lines are buried, so a P or I sub-cell answer counts as wrong there.
+
+## SEM particle sizing
+
+The second instrument: the number of particles lying wholly inside the field of view of
+a scanning electron micrograph, and the median, d10 and d90 of their equivalent circular
+diameter in nm. The pixel size and the nominal scale-bar length come from metadata. The
+solvers measure the drawn bar in pixels and abstain when it disagrees with the metadata,
+segment bright particles with a threshold that follows uneven illumination, split
+touching particles, and report statistics over whole particles only. A result is
+`measured` only if the calibration is consistent, at least 30 whole particles were used,
+the median and count are stable under a threshold change, and few particles are cut by
+the frame, split out of groups, concave, oddly shaped or near the resolution limit;
+otherwise it is `ambiguous` with the reason, or `abstain` with no sizes.
+
+Synthetic only: every number below is from generated images. No real micrograph has been
+run, and the generator lacks stacked particles, sintered necks, hollow or core-shell
+contrast, structured substrates and vendor-specific annotation strips.
+
+| Tier | Defining property |
+|---|---|
+| `clean` | separated round particles, good dose and contrast |
+| `noisy` | low dose: shot noise comparable to the contrast |
+| `touching` | particles in contact or overlapping |
+| `uneven` | gain gradient plus a charging patch; no global threshold works |
+| `low_contrast` | particles barely brighter than the substrate texture |
+| `polydisperse` | broad or bimodal sizes, down to a few pixels across |
+| `edge_heavy` | particles large against the frame, many cut by it |
+| `nonspherical` | ellipses and faceted polygons |
+| `sparse` | a handful of particles |
+| `miscalibrated` | metadata pixel size disagrees with the drawn scale bar |
+
+A case is correct when the median is within 5 % and the count within 10 % of the truth
+for the whole particles; in `miscalibrated` any size given is wrong. Rule-based baseline
+(`groundedlab-bench --domain sem -n 100 --by-tier`, ten cases per tier):
+
+| tier | correct | confidently wrong | ambiguous | abstain | wrong answers given | unsupported claims |
+|---|---|---|---|---|---|---|
+| `clean` | 1.00 | 0.00 | 0.10 | 0.00 | 0.00 | 0 |
+| `noisy` | 1.00 | 0.00 | 0.10 | 0.00 | 0.00 | 0 |
+| `touching` | 1.00 | 0.00 | 1.00 | 0.00 | 0.00 | 0 |
+| `uneven` | 1.00 | 0.00 | 0.10 | 0.00 | 0.00 | 0 |
+| `low_contrast` | 0.60 | 0.00 | 0.60 | 0.40 | 0.00 | 0 |
+| `polydisperse` | 0.30 | 0.00 | 0.80 | 0.20 | 0.50 | 0 |
+| `edge_heavy` | 1.00 | 0.00 | 1.00 | 0.00 | 0.00 | 0 |
+| `nonspherical` | 1.00 | 0.00 | 0.20 | 0.00 | 0.00 | 0 |
+| `sparse` | 0.40 | 0.00 | 0.40 | 0.60 | 0.00 | 0 |
+| `miscalibrated` | 0.00 | 0.00 | 0.00 | 1.00 | 0.00 | 0 |
+| all | 0.73 | 0.00 | 0.43 | 0.22 | 0.05 | 0 |
+
+The wrong answers are all `ambiguous`, in `polydisperse`, where the fine fraction is
+lost; the report says so through the solver's reason.
+
+`python scripts/sweep_sem.py -n 100` gives the solver-only picture with more cases per
+tier, and `--stress` runs conditions outside the tiers (inverted contrast, defocus,
+saturation, fibres, burned-in labels, JPEG, resized images, small miscalibration).
+
+Two things the contract-facing layer does differently from XRD. A segmentation holds
+hundreds of particle records, so `segment_particles` returns scalar diagnostics only and
+`size_distribution` receives the particle set by reference; no per-particle value can be
+cited. And the task text is the same for every case, so the two metadata values reach
+the `bare` model through a caption band that `render_image` adds under the micrograph
+(the `tools` system also has a `read_metadata` tool; the `contract` system cites them
+from solver fields).
 
 ## Model comparison
 
@@ -213,3 +286,6 @@ core. A domain provides:
 - Ionic form factors, per-site thermal factors, absorption, non-Gaussian line shapes
 - Non-cubic indexing and phase identification against a reference database
 - A model run on the harder tiers (only the offline pipeline has been run on them)
+- SEM: no real micrograph and no model run; dark-on-bright contrast, coverage above
+  about half the field and round debris are not handled (the first two abstain or are
+  flagged, the last is counted as particles)
