@@ -42,11 +42,14 @@ Guaranteed, by construction and tested in `tests/xrd/test_contract_adversarial.p
 - **Values are not transformed.** A placeholder may only ask for a precision
   (`.Nf`, `.Ng`). A float is always shown to at least three significant figures
   and never in e-notation; nothing can pad, sign, scale, slice or join values.
+  `.Ng` drops trailing zeros, but never so far that a float reads as a bare integer
+  of fewer than three digits, so a rounded measurement is not mistaken for a count.
 - **Units come from the renderer.** Lengths get Å and angles get °, taken from
   the field, not from the prose.
 - **Text in square brackets is written by the renderer.** It always states the
-  solver status of every indexing step (or that none was run) and every solver
-  setting moved off its default.
+  solver status of every step that decides the report's status (for XRD, every
+  indexing step) or that none was run, the status of any supporting step that is
+  not a committed one, and every solver setting moved off its default.
 - **Plans are bounded.** Arguments are typed, finite and inside fixed ranges
   (`Tool.bounds`, set per instrument: `src/groundedlab/xrd/domain.py`); plans have at most
   eight steps.
