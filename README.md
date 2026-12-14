@@ -191,13 +191,15 @@ lost; the report says so through the solver's reason.
 tier, and `--stress` runs conditions outside the tiers (inverted contrast, defocus,
 saturation, fibres, burned-in labels, JPEG, resized images, small miscalibration).
 
-Two things the contract-facing layer does differently from XRD. A segmentation holds
-hundreds of particle records, so `segment_particles` returns scalar diagnostics only and
-`size_distribution` receives the particle set by reference; no per-particle value can be
-cited. And the task text is the same for every case, so the two metadata values reach
-the `bare` model through a caption band that `render_image` adds under the micrograph
-(the `tools` system also has a `read_metadata` tool; the `contract` system cites them
-from solver fields).
+How the domain uses the optional hooks of the core. A segmentation holds hundreds of
+particle records, so `segment_particles` returns scalar diagnostics plus the particle
+set in a field marked `cite: False`; `size_distribution` receives it by reference and no
+per-particle value can be cited. The two metadata values of a case are given to every
+system as text through `case_text` (the image is the micrograph with its strip and
+nothing else) and declared through `case_constants`, so a report that quotes them is
+not charged with an unsupported number. Only `size_distribution` decides the report's
+status; the calibration check and the segmentation are supporting steps, whose status
+is printed only when it is not `measured`.
 
 ## Model comparison
 
@@ -250,18 +252,32 @@ thermometer log), and `tests/core/test_toy_domain.py` runs it through every part
 core. A domain provides:
 
 - **Solvers** that return frozen dataclasses. An output with `status` and `reason`
-  fields gets the bracketed status line.
+  fields gets the bracketed status line. A field declared with
+  `field(metadata={"cite": False})` is working data: a later step that refers to the
+  output receives it, but it is never flattened into citable fields, offered for
+  narration, printed in a report or its provenance, or sent to a model.
 - **`tools`**: one `Tool` per solver the planner may call: name, function, one-line
   description, `bounds` for every numeric argument (type, low, high), `refs` for
   arguments that point to an earlier step (with the output type required), whether it
   runs on the sample (`on_sample`) and what it `returns`. Defaults are read from the
-  function signature.
+  function signature. `decides_status` (default true) says whether the tool's status is
+  the report's. Set it to false on a check or a preparation step: the report's status
+  is then that of the last deciding step (`Report.status`, `"none"` if there was none),
+  and the supporting step's status is printed, as a separate bracketed line, only when
+  it is not one of `committed`.
 - **`units`**: field leaf name to the suffix the renderer appends (`" K"`, `" nm"`,
   `" %"`). **`prose_symbols`**: any non-ASCII letters the prose may use.
 - **`statuses`**, **`committed`** (the statuses that claim a definite answer, used for
   the confident-wrong rate) and **`no_status`** (the status line when no such step ran).
 - **`summary(sample)`**: non-numeric context for the planner, without the sample's name.
   **`render_image(sample)`**: PNG bytes for the model.
+- **`case_text(sample)`** (optional): what the task gives for this one sample as text,
+  such as a setting from the file header. It follows the task of the `bare` and `tools`
+  systems and the plan prompt of the `contract` system; the narration prompt never
+  shows it, and a template may hold no digit, so the planner cannot pass it on.
+  **`case_constants(sample)`** (optional): the same values as `Constant(..., given=True)`
+  for the claim classifier. A given value is classed `constant` at any precision, but
+  only next to its cue and only where no solver output backs the token.
 - **`prompts`**: a `Prompts` with the task statement, the domain sentences of the plan
   and narration prompts, and per-status narration guidance. **`field_menu`**: which
   fields to offer for narration, with meaning and format. **`text_fields`**,

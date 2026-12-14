@@ -143,7 +143,7 @@ def test_moved_arguments_are_disclosed_with_units(cases):
     report = render("Whole particles used: {{dist.n_used}}.", execute(plan, cases["measured"].image))
     assert report.text.endswith(
         "[solver settings changed from the defaults by the planner: "
-        "seg.args.min_diameter_px = 8 px; dist.args.min_particles = 20]"
+        "seg.args.min_diameter_px = 8.00 px; dist.args.min_particles = 20]"
     )
 
 
@@ -179,6 +179,17 @@ def test_template_rules_hold_for_sem_fields(cases, template):
         render(template, execute(PLAN, cases["measured"].image))
 
 
+def test_rule_baseline_without_a_declared_bar_says_so(cases):
+    bare = replace(cases["measured"].image, scale_bar_nm=None)
+    report = run(RuleBasedPlanner(), bare)
+    assert report.text.splitlines()[:2] == [
+        "[solver status of step dist: measured]",
+        "[solver status of supporting step cal: ambiguous: bar measured; metadata declares no bar length]",
+    ]
+    assert "declares no scale bar" in report.narrative and "against a declared" not in report.narrative
+    assert bench.score(SEM, SEM.report_answer(report), cases["measured"].truth, bare)["claims_unsupported"] == 0
+
+
 def test_field_menu_follows_the_status(cases):
     names = sorted(contract.available_fields(execute(PLAN, cases["measured"].image)))
     menus = {s: SEM.field_menu(names, s) for s in SEM.statuses}
@@ -189,7 +200,7 @@ def test_field_menu_follows_the_status(cases):
     assert "dist.split_fraction" in offered["ambiguous"] and "cal.verdict" in offered["abstain"]
     for menu in menus.values():
         assert all(n in names for n, _, _ in menu)
-        assert all(not spec or spec.endswith("f") for _, spec, _ in menu)
+        assert all(not spec or spec[-1] in "fg" for _, spec, _ in menu)
         template = " Then ".join(f"value {{{{{n}{':' + s if s else ''}}}}}" for n, s, _ in menu)
         contract.check_template(SEM, template)  # every offered placeholder is usable as written
 
@@ -373,6 +384,6 @@ def test_contract_system(vlm, cases):
     assert prompt == vlm.plan_prompt(SEM) + "\n\n" + SEM.case_text(sample) and "tolerance_fraction" not in prompt
     assert "segment_particles step" in prompt and "threshold_offset -0.1 to 0.1" in prompt
     narrate = first["messages"][0]["content"]
-    assert "{{dist.median_diameter_nm:.0f}}" in narrate and "a careful electron microscopist" in narrate
+    assert "{{dist.median_diameter_nm:.3g}}" in narrate and "a careful electron microscopist" in narrate
     assert "166" not in narrate and str(sample.pixel_size_nm)[:5] not in narrate  # values are not shown
     assert "DIGIT" in second["messages"][-1]["content"] and "DIGIT" in third["messages"][-1]["content"]

@@ -394,7 +394,7 @@ def test_non_default_settings_are_disclosed_whatever_the_template_says(fcc):
     report = run(Fake("All good.", plan), fcc)
     last = report.text.splitlines()[-1]
     assert last == ("[solver settings changed from the defaults by the planner: "
-                    "peaks.args.min_snr = 3; index.args.tol_deg = 0.3°]")
+                    "peaks.args.min_snr = 3.00; index.args.tol_deg = 0.3°]")
     assert {"peaks.args.min_snr", "index.args.tol_deg"} <= set(report.used_fields)
     assert not _strip_numbers(report.text, report)
     # Arguments left at, or explicitly set to, the default are not listed.
