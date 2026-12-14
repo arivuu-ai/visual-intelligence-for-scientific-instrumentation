@@ -5,7 +5,7 @@ from, its checksum, and the reference lattice parameter with its origin. The
 pattern files themselves are fetched into `data/raw/` by
 `scripts/fetch_real_data.py` and are not committed. See `data/README.md`.
 
-    from groundedxrd.datasets import load_real_cases
+    from groundedlab.xrd.datasets import load_real_cases
     cases = load_real_cases()          # list[tuple[Pattern, Truth]]
 """
 
@@ -30,7 +30,7 @@ QUALITIES = ("reference", "nominal")
 def default_data_dir() -> Path:
     """`$GROUNDEDXRD_DATA`, else `data/` at the root of a source checkout."""
     env = os.environ.get(DATA_ENV)
-    return Path(env) if env else Path(__file__).resolve().parents[2] / "data"
+    return Path(env) if env else Path(__file__).resolve().parents[3] / "data"
 
 
 @dataclass(frozen=True)

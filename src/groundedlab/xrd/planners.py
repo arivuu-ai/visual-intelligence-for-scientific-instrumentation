@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .contract import Plan, Step
+from ..core.contract import Plan, Step
 
 
 class RuleBasedPlanner:

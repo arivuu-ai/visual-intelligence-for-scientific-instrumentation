@@ -366,8 +366,9 @@ def run(domain: Domain, planner: Planner, sample: Any) -> Report:
     """Plan, execute, narrate, render. The only path to a report."""
     # The domain's summary withholds the sample's name: file names can carry the
     # answer or instructions.
-    summary = {**domain.summary(sample), "tools": sorted(t.name for t in domain.tools)}
+    summary = domain.summary(sample)
     _check_summary(summary)
+    summary = {**summary, "tools": sorted(t.name for t in domain.tools)}
     records = execute(domain, planner.plan(summary), sample)
     template = planner.narrate(sorted(available_fields(records)), last_status(records))
     return render(domain, template, records)
