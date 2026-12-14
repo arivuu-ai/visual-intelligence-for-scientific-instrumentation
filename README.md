@@ -37,7 +37,8 @@ Two further rules follow from where these systems actually fail:
 | `src/groundedxrd/contract.py` | Plan execution, template check, rendering |
 | `src/groundedxrd/planners.py` | Rule-based reference planner |
 | `src/groundedxrd/vlm.py` | Claude-backed systems: bare, free-form tools, contract |
-| `src/groundedxrd/synth.py` | Synthetic cubic patterns with ground truth |
+| `src/groundedxrd/structures.py` | Cubic structure prototypes, form factors, kinematic intensities |
+| `src/groundedxrd/synth.py` | Synthetic cubic patterns in difficulty tiers, with ground truth |
 | `src/groundedxrd/bench/run.py` | Benchmark and metrics |
 
 ## Run
@@ -46,7 +47,31 @@ Two further rules follow from where these systems actually fail:
 pip install -e ".[dev]"
 pytest
 groundedxrd-bench -n 150 --out results/synth.json        # offline, no model
+groundedxrd-bench -n 150 --by-tier                       # one column per difficulty tier
+groundedxrd-bench -n 60 --tiers ka2,two_phase            # only some tiers
 ```
+
+## Synthetic tiers
+
+Line heights are kinematic intensities (Cromer-Mann form factors, structure
+factor, multiplicity, Lorentz-polarisation) of real prototypes: Cu, Al, NaCl,
+KCl, Si, CaF2, Fe, W, CsCl, CsI, SrTiO3. Each case scales a prototype to a
+random cell edge, so a pattern cannot be recognised from memory.
+
+| Tier | Defining property |
+|---|---|
+| `clean` | narrow lines, none marginal against the noise |
+| `weak` | some lines only 2-5 noise sigma high |
+| `overlap` | broad lines in a large cell; the closest pair partly merges |
+| `ka2` | every line is a Kα1/Kα2 doublet; truth stays the Kα1 position |
+| `background` | steep decaying background plus an amorphous hump |
+| `two_phase` | a second cubic phase at 10-30 % |
+
+`truth.lattice` and `truth.a` describe the primary phase; `truth.line_positions`
+lists the lines of all phases that stand at least two sigma above the noise;
+`truth.phases` holds every phase with all its lines and heights. KCl-type and
+CsI-type cases are scored against the true cell even though their superlattice
+lines are buried, so a P or I sub-cell answer counts as wrong there.
 
 ## Model comparison
 
@@ -85,6 +110,6 @@ or truncated case is recorded as an error.
 
 - A full comparison run; only a three-pattern smoke test has been run so far
 - Real patterns (RRUFF, Crystallography Open Database) and a loader for their metadata
-- Physically realistic intensities (pymatgen `XRDCalculator`), Kα2, multi-phase mixtures
+- Ionic form factors, per-site thermal factors, absorption, non-Gaussian line shapes
 - Non-cubic indexing and phase identification against a reference database
-- Harder cases where reading the image fails: overlapping lines, weak lines near noise
+- A model run on the harder tiers (only the offline pipeline has been run on them)

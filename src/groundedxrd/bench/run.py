@@ -1,4 +1,4 @@
-"""Benchmark on synthetic cubic patterns.
+"""Benchmark on synthetic cubic patterns in difficulty tiers (see `synth.py`).
 
 Systems (choose with --systems):
 
@@ -24,7 +24,7 @@ import numpy as np
 
 from ..contract import Report, available_fields, run
 from ..planners import RuleBasedPlanner
-from ..synth import Truth, make_cubic
+from ..synth import TIERS, Truth, make_pattern
 from ..types import IndexResult, Pattern, PeakList
 
 
@@ -117,14 +117,25 @@ def score(answer: Answer, truth: Truth, match_tol: float = 0.05) -> dict:
     }
 
 
-def build_cases(n: int, seed: int) -> list[tuple[Pattern, Truth]]:
+def build_cases(
+    n: int, seed: int, tiers: tuple[str, ...] = TIERS
+) -> list[tuple[Pattern, Truth]]:
+    """Tiers and lattice centrings in rotation; structure, cell and noise drawn from the seed.
+
+    Case names are opaque: the planner sees the name, so it must not carry the answer.
+    """
     rng = np.random.default_rng(seed)
     cases = []
     for i in range(n):
-        lattice = "PIF"[i % 3]
-        a = float(rng.uniform(3.0, 6.5))
-        noise = float(rng.choice([0.005, 0.02, 0.05]))
-        cases.append(make_cubic(lattice, a, rng, noise=noise))
+        cases.append(
+            make_pattern(
+                tiers[i % len(tiers)],
+                rng,
+                lattice="PIF"[(i // len(tiers)) % 3],
+                noise=float(rng.choice([0.005, 0.02, 0.05])),
+                name=f"case_{i:04d}",
+            )
+        )
     return cases
 
 
@@ -157,6 +168,11 @@ def summarise(rows: list[dict]) -> dict:
     }
 
 
+def summarise_by_tier(rows: list[dict]) -> dict[str, dict]:
+    tiers = list(dict.fromkeys(r["tier"] for r in rows))
+    return {t: summarise([r for r in rows if r["tier"] == t]) for t in tiers}
+
+
 def load_systems(names: list[str]) -> dict[str, System]:
     systems: dict[str, System] = {}
     for name in names:
@@ -174,11 +190,16 @@ def load_systems(names: list[str]) -> dict[str, System]:
 def run_system(system: System, cases: list[tuple[Pattern, Truth]], workers: int) -> list[dict]:
     def one(case: tuple[Pattern, Truth]) -> dict:
         pattern, truth = case
+        meta = {
+            "case": pattern.name,
+            "tier": truth.tier,
+            "structures": [f"{p.prototype}:{p.lattice}:{p.a:.4f}" for p in truth.phases],
+        }
         try:
             answer = system(pattern)
         except Exception as e:  # one failed case must not sink the run
-            return {"case": pattern.name, "error": f"{type(e).__name__}: {e}"}
-        return score(answer, truth) | {"case": pattern.name, "text": answer.text}
+            return meta | {"error": f"{type(e).__name__}: {e}"}
+        return score(answer, truth) | meta | {"text": answer.text}
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         return list(pool.map(one, cases))
@@ -200,17 +221,26 @@ def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("-n", type=int, default=150)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--tiers", default=",".join(TIERS), help="comma-separated, used in rotation")
+    ap.add_argument("--by-tier", action="store_true", help="also print one table per system by tier")
     ap.add_argument("--systems", default="grounded", help="comma-separated; see above")
     ap.add_argument("--workers", type=int, default=4, help="parallel cases for model systems")
     ap.add_argument("--out", type=Path, default=None, help="write per-case JSON here")
     args = ap.parse_args(argv)
 
     systems = load_systems([s.strip() for s in args.systems.split(",") if s.strip()])
-    cases = build_cases(args.n, args.seed)
+    tiers = tuple(t.strip() for t in args.tiers.split(",") if t.strip())
+    if not tiers or set(tiers) - set(TIERS):
+        raise SystemExit(f"--tiers must be chosen from {','.join(TIERS)}")
+    cases = build_cases(args.n, args.seed, tiers)
     all_out = {}
     for name, system in systems.items():
         rows = run_system(system, cases, 1 if name == "grounded" else args.workers)
-        all_out[name] = {"summary": summarise(rows), "cases": rows}
+        all_out[name] = {
+            "summary": summarise(rows),
+            "by_tier": summarise_by_tier(rows),
+            "cases": rows,
+        }
         if name != "grounded":
             from .. import vlm
 
@@ -221,6 +251,10 @@ def main(argv: list[str] | None = None) -> None:
             if "error" in r:
                 print(f"[{name}] {r['case']}: {r['error']}")
     print_table({name: o["summary"] for name, o in all_out.items()})
+    if args.by_tier:
+        for name, o in all_out.items():
+            print(f"\n{name}, by tier:")
+            print_table(o["by_tier"])
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(json.dumps(all_out, indent=1))
