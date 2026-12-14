@@ -1,0 +1,107 @@
+"""Sweep the SEM particle-sizing pipeline over the synthetic tiers.
+
+    PYTHONPATH=src python3 scripts/sweep_sem.py -n 50 [--tiers clean,noisy] [--show-wrong] [--json out.json]
+
+Per tier: relative errors of count, median, d10 and d90 over the cases where a
+result was given, the rates of measured / ambiguous / abstain, and the
+confidently-wrong rate: status "measured" with the median off by more than
+5 % or the count off by more than 10 %.
+
+Count truth is the number of true particles not cut by the frame; size truth
+is the distribution of particles whose centre lies in the frame, at the true
+pixel size.
+
+`--fixed-threshold` and `--no-border-correction` switch off two design
+choices, for before/after comparison.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from functools import partial
+from multiprocessing import Pool
+
+import numpy as np
+
+from groundedlab.sem.solvers import segment_particles, segmentation, size_distribution
+from groundedlab.sem.synth import TIERS, make_case
+
+MEDIAN_TOL, COUNT_TOL = 0.05, 0.10
+
+
+def run_case(job: tuple[str, int], fixed_threshold: bool = False, border_correction: bool = True) -> dict:
+    tier, seed = job
+    if fixed_threshold:
+        segmentation.THRESHOLD_GRID = np.array([0.5])
+    case = make_case(tier, seed)
+    truth = case.truth
+    dist = size_distribution(segment_particles(case.image), case.image, border_correction=border_correction)
+    row = {"tier": tier, "seed": seed, "status": dist.status, "reason": dist.reason, "n_true": truth.n_interior,
+           "n_used": dist.n_used, "true_median_px": 0.0, "median_px": dist.median_diameter_px}  # fmt: skip
+    nan = float("nan")
+    row |= {"count_err": nan, "median_err": nan, "d10_err": nan, "d90_err": nan}
+    if dist.status != "abstain":
+        row["count_err"] = abs(dist.n_used - truth.n_interior) / max(truth.n_interior, 1)
+        if len(truth.reference_nm()):
+            rel = lambda got, q: abs(got - truth.quantile_nm(q)) / truth.quantile_nm(q)  # noqa: E731
+            row |= {"median_err": rel(dist.median_diameter_nm, 0.5), "d10_err": rel(dist.d10_nm, 0.1),
+                    "d90_err": rel(dist.d90_nm, 0.9)}  # fmt: skip
+            row["true_median_px"] = truth.quantile_nm(0.5) / truth.pixel_size_nm
+        else:
+            row["median_err"] = float("inf")
+    row["wrong"] = bool(dist.status != "abstain" and not (row["median_err"] <= MEDIAN_TOL and row["count_err"] <= COUNT_TOL))
+    row["confidently_wrong"] = bool(dist.status == "measured" and row["wrong"])
+    return row
+
+
+def table(rows: list[dict]) -> str:
+    lines = [
+        "| tier | n | count err | median err | d10 err | d90 err | measured | ambiguous | abstain "
+        "| conf-wrong | wrong if ambiguous |",
+        "|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for tier in dict.fromkeys(r["tier"] for r in rows):
+        rs = [r for r in rows if r["tier"] == tier]
+        given = [r for r in rs if r["status"] != "abstain"]
+        med = lambda k: float(np.median([r[k] for r in given])) if given else float("nan")  # noqa: E731
+        rate = lambda s: sum(r["status"] == s for r in rs) / len(rs)  # noqa: E731
+        amb = [r for r in rs if r["status"] == "ambiguous"]
+        amb_wrong = f"{sum(r['wrong'] for r in amb)}/{len(amb)}"
+        lines.append(
+            f"| {tier} | {len(rs)} | {med('count_err'):.3f} | {med('median_err'):.3f} | {med('d10_err'):.3f} "
+            f"| {med('d90_err'):.3f} | {rate('measured'):.2f} | {rate('ambiguous'):.2f} | {rate('abstain'):.2f} "
+            f"| {sum(r['confidently_wrong'] for r in rs) / len(rs):.3f} | {amb_wrong} |"
+        )
+    return "\n".join(lines)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("-n", type=int, default=50, help="cases per tier")
+    ap.add_argument("--seed", type=int, default=0, help="first case seed")
+    ap.add_argument("--tiers", default=",".join(TIERS))
+    ap.add_argument("--jobs", type=int, default=8)
+    ap.add_argument("--show-wrong", action="store_true", help="list every confidently wrong case")
+    ap.add_argument("--fixed-threshold", action="store_true", help="threshold at 0.5 of the contrast, no edge search")
+    ap.add_argument("--no-border-correction", action="store_true")
+    ap.add_argument("--json", default="")
+    a = ap.parse_args()
+    jobs = [(t, a.seed + i) for t in a.tiers.split(",") for i in range(a.n)]
+    fn = partial(run_case, fixed_threshold=a.fixed_threshold, border_correction=not a.no_border_correction)
+    with Pool(a.jobs) as pool:
+        rows = pool.map(fn, jobs, chunksize=4)
+    print(table(rows))
+    print("\nerrors are medians over cases with a result (measured or ambiguous)")
+    if a.show_wrong:
+        for r in rows:
+            if r["confidently_wrong"]:
+                print(f"WRONG {r['tier']} seed={r['seed']} n={r['n_used']}/{r['n_true']} "
+                      f"median_px={r['median_px']:.2f}/{r['true_median_px']:.2f} median_err={r['median_err']:.3f}")  # fmt: skip
+    if a.json:
+        with open(a.json, "w") as f:
+            json.dump(rows, f, indent=1)
+
+
+if __name__ == "__main__":
+    main()

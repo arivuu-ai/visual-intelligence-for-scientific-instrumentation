@@ -36,9 +36,13 @@ def _wide_gaussian(x: np.ndarray, sigma: float) -> np.ndarray:
     pad = np.pad(x, ((0, -h % k), (0, -w % k)), mode="edge")
     coarse = pad.reshape(pad.shape[0] // k, k, pad.shape[1] // k, k).mean(axis=(1, 3))
     coarse = ndimage.gaussian_filter(coarse, sigma / k, mode="nearest", truncate=3.0)
-    rows = np.clip((np.arange(h) + 0.5) / k - 0.5, 0, coarse.shape[0] - 1)
-    cols = np.clip((np.arange(w) + 0.5) / k - 0.5, 0, coarse.shape[1] - 1)
-    return ndimage.map_coordinates(coarse, np.meshgrid(rows, cols, indexing="ij"), order=1)
+    out = coarse
+    for axis, n in ((0, h), (1, w)):  # separable linear interpolation back to full size
+        pos = np.clip((np.arange(n) + 0.5) / k - 0.5, 0, out.shape[axis] - 1)
+        i = np.minimum(pos.astype(int), out.shape[axis] - 2)
+        f = (pos - i).reshape((-1, 1) if axis == 0 else (1, -1))
+        out = np.take(out, i, axis=axis) * (1 - f) + np.take(out, i + 1, axis=axis) * f
+    return out
 
 
 def _masked_smooth(values: np.ndarray, mask: np.ndarray, sigma: float, fallback: float) -> np.ndarray:

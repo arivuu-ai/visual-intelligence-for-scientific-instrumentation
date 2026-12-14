@@ -106,7 +106,7 @@ class ParticleSet:
 class SizeDistribution:
     """Number-weighted distribution of equivalent circular diameters.
 
-    All `_nm` values are zero when `status` is "abstain" for lack of particles.
+    All sizes are zero when `status` is "abstain"; the diagnostics stay filled.
     """
 
     n_used: int
