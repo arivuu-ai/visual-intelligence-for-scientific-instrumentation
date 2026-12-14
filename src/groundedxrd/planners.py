@@ -29,8 +29,9 @@ class RuleBasedPlanner:
         )
         if status == "ambiguous" and "index.candidates.1.a" in available_fields:
             body += (
-                "This is ambiguous: lattice {{index.candidates.1.lattice}} with "
-                "a = {{index.candidates.1.a:.4f}} Å fits equally well "
+                "The solver did not commit to it: {{index.reason}}. The next candidate is "
+                "lattice {{index.candidates.1.lattice}} with "
+                "a = {{index.candidates.1.a:.4f}} Å "
                 "(RMS {{index.candidates.1.rms_residual:.3f}}°)."
             )
         return head + body

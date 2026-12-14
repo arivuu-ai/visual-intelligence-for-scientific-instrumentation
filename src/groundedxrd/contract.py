@@ -72,7 +72,7 @@ TOOLS: dict[str, tuple[Callable[..., Any], frozenset[str]]] = {
         _tool_find_peaks,
         frozenset({"min_snr", "baseline_window_deg", "min_separation_deg"}),
     ),
-    "index_cubic": (_tool_index_cubic, frozenset({"peaks", "tol_deg", "min_peaks", "top_k"})),
+    "index_cubic": (_tool_index_cubic, frozenset({"peaks", "tol_deg", "min_peaks", "top_k", "max_unindexed"})),
 }
 
 # Planner-chosen numbers steer the answer, so each has a (type, low, high)
@@ -89,6 +89,7 @@ ARG_BOUNDS: dict[str, dict[str, tuple[type, float, float]]] = {
         "tol_deg": (float, 0.02, 0.3),
         "min_peaks": (int, 3, 20),
         "top_k": (int, 2, 10),  # at least two, so an alternative cell stays visible
+        "max_unindexed": (int, 0, 5),
     },
 }
 _REF_ARGS = {"index_cubic": {"peaks": PeakList}}  # required, and must be a $reference

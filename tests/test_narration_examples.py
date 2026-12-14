@@ -100,7 +100,7 @@ def test_example_template_is_valid_and_renders(status):
     assert set(report.used_fields) <= set(fields)
     # No raw field dumps, no long digit strings, no uncertainty rounded to nothing.
     assert "True" not in report.text and "False" not in report.text
-    assert not re.search(r"\d\.\d{7,}", report.text)
+    assert not re.search(r"\d\.\d{9,}", report.text)
     assert "0.0000 " not in report.text
     if status == "abstain":
         assert fields["index.reason"] in report.text

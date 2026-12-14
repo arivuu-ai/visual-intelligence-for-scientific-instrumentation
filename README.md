@@ -158,8 +158,11 @@ or truncated case is recorded as an error.
 ## Not done yet
 
 - A full comparison run; only a three-pattern smoke test has been run so far
-- Real patterns in the benchmark: 15 are loadable (`data/README.md`), but the pipeline
-  indexes none of them correctly yet (`python scripts/eval_real.py`)
+- Real patterns: 15 are loadable (`data/README.md`). The pipeline now abstains on 14
+  of them instead of returning a wrong cell, but indexes none correctly, because each
+  scan has several impurity, tube-line or background peaks and the indexer tolerates
+  at most two leftover peaks (`python scripts/eval_real.py`)
+- Mixtures: two-phase patterns mostly abstain; phase identification needs intensities
 - Ionic form factors, per-site thermal factors, absorption, non-Gaussian line shapes
 - Non-cubic indexing and phase identification against a reference database
 - A model run on the harder tiers (only the offline pipeline has been run on them)

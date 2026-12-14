@@ -24,7 +24,7 @@ import numpy as np
 from ..contract import Report, available_fields, run
 from ..planners import RuleBasedPlanner
 from ..synth import TIERS, Truth, make_pattern
-from ..types import IndexResult, Pattern, PeakList
+from ..types import IndexResult, Pattern, PeakList, to_jsonable
 from .traceability import (
     aggregate,
     claim_counts,
@@ -254,7 +254,7 @@ def main(argv: list[str] | None = None) -> None:
             print_table(o["by_tier"])
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(json.dumps(all_out, indent=1))
+        args.out.write_text(json.dumps(all_out, indent=1, default=to_jsonable))
 
 
 if __name__ == "__main__":
