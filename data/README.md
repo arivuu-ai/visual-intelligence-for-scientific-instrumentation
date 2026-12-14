@@ -19,14 +19,14 @@ Standard library only, one request at a time with a 6 s pause, generic
 User-Agent. Then:
 
 ```python
-from groundedxrd.datasets import load_real_cases
+from groundedlab.xrd.datasets import load_real_cases
 cases = load_real_cases()                # 11 reference-quality (Pattern, Truth) pairs
 cases = load_real_cases(quality="all")   # all 15
 ```
 
 ```bash
 python scripts/eval_real.py              # pipeline results and diagnostics per pattern
-python -m pytest tests/test_real_data.py # the last test runs only once data is fetched
+python -m pytest tests/xrd/test_real_data.py # the last test runs only once data is fetched
 ```
 
 Set `GROUNDEDXRD_DATA` to keep the data somewhere other than `data/`.
@@ -88,7 +88,7 @@ every request, including `/robots.txt`, with a "Confirm you are human"
 challenge page ("Automated traffic has been overwhelming this site"). The
 block was not worked around: no RRUFF file was downloaded, the terms page
 could not be read, and no RRUFF data or third-party mirror of it is used.
-`groundedxrd.io.load_rruff` is written from the commonly described layout
+`groundedlab.xrd.io.load_rruff` is written from the commonly described layout
 (`##NAMES=`, `##CELL PARAMETERS=`, `##WAVELENGTH=`, two-column data,
 `##END=`) and tested against a synthetic fixture only. Check it against a
 real file, downloaded by hand, before relying on it.

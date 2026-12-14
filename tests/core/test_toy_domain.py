@@ -128,6 +128,12 @@ def test_units_come_from_the_renderer_whatever_the_alphabet(calm):
     for written in ("{{avg.mean:.1f}} K.", "{{avg.mean:.1f}}K."):
         text = render("Mean " + written, records).narrative
         assert text.count("K") == 1 and text.endswith("K.")
+    # Symbols the domain allows in prose are its own choice, apart from the units.
+    import dataclasses
+
+    check_template("About {{avg.mean:.1f}}, quoted without a ° sign.")
+    with pytest.raises(ContractViolation, match="alphabet"):
+        contract.check_template(dataclasses.replace(THERMO, prose_symbols=""), "No ° sign.")
     # A word that merely starts with the unit letter is not a unit claim.
     assert " K Kept" in render("{{avg.mean:.1f}} Kept steady.", records).narrative
     assert render("{{avg.n_used}} Kept.", records).narrative[:2].isdigit()
@@ -330,6 +336,16 @@ def test_prompts_are_built_from_the_domain(vlm, calm):
         "trim": {"type": "number"},
         "limit": {"type": "number"},
     }
+
+    # A tool can keep an argument out of the prompt and schema and still accept it.
+    import dataclasses
+
+    quiet = dataclasses.replace(THERMO.tools[1], advertised=("reading",))
+    hidden = dataclasses.replace(THERMO, tools=(THERMO.tools[0], quiet))
+    assert "- excess(reading) compares" in vlm.plan_prompt(hidden)
+    assert "limit" not in vlm.plan_schema(hidden)["properties"]["steps"]["items"]["properties"]["args"]["properties"]
+    plan = Plan((Step("avg", "mean_temperature"), Step("over", "excess", {"reading": "$avg", "limit": 250})))
+    assert contract.execute(hidden, plan, calm)[1].flat["over.args.limit"] == 250
 
     names = sorted(contract.available_fields(execute(AVG, make_log("drift", 4)[0])))
     prompt = vlm.narrate_prompt(THERMO, names, "drifting", {"avg.reason": "the halves disagree"})

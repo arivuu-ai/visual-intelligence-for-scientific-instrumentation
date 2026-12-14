@@ -98,7 +98,6 @@ def render_png(pattern: Pattern) -> bytes:
     return buf.getvalue()
 
 
-
 def _free_find_peaks(pattern: Pattern, args: dict[str, Any]) -> Any:
     kw = {"min_snr": float(args["min_snr"])} if "min_snr" in args else {}
     return to_jsonable(find_peaks(pattern, **kw))

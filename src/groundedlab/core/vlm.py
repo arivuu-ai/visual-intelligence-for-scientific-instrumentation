@@ -181,6 +181,7 @@ def bare_system(domain: Domain, sample: Any, client: anthropic.Anthropic | None 
 
 # --- 2. free-form tools ------------------------------------------------------
 
+
 def _numeric_leaves(obj: Any, out: list[str]) -> None:
     if isinstance(obj, dict):
         for v in obj.values():

@@ -1,4 +1,4 @@
-# groundedxrd
+# groundedlab
 
 Solver-grounded interpretation of powder XRD patterns. A language or
 vision-language model may choose which analysis to run and how to describe the
@@ -17,7 +17,7 @@ A planner produces exactly two things:
 
 The executor runs the plan against the raw pattern. The renderer fills
 placeholders from solver output and rejects any template that contains a digit
-or a spelled-out quantity outside a placeholder. See `src/groundedxrd/contract.py`.
+or a spelled-out quantity outside a placeholder. See `src/groundedlab/core/contract.py`.
 
 Two further rules follow from where these systems actually fail:
 
@@ -30,7 +30,7 @@ Two further rules follow from where these systems actually fail:
 
 ## What the contract guarantees
 
-Guaranteed, by construction and tested in `tests/test_contract_adversarial.py`:
+Guaranteed, by construction and tested in `tests/xrd/test_contract_adversarial.py`:
 
 - **Every digit in a report was printed by the renderer from a recorded solver
   call.** Planner prose is NFKC-normalised and restricted to a small alphabet
@@ -47,7 +47,8 @@ Guaranteed, by construction and tested in `tests/test_contract_adversarial.py`:
   solver status of every indexing step (or that none was run) and every solver
   setting moved off its default.
 - **Plans are bounded.** Arguments are typed, finite and inside fixed ranges
-  (`contract.ARG_BOUNDS`); plans have at most eight steps.
+  (`Tool.bounds`, set per instrument: `src/groundedlab/xrd/domain.py`); plans have at most
+  eight steps.
 - `Report.provenance` lists every value shown with its field path, full
   precision value, unit and the solver call that produced it.
 
@@ -67,30 +68,40 @@ Related work and how this project is positioned against it: `docs/prior-art.md`.
 
 ## Layout
 
+The package is an instrument-agnostic core plus one subpackage per instrument.
+`core/` imports nothing from an instrument and contains no diffraction vocabulary
+(`tests/core/test_core_is_generic.py`).
+
 | Path | Purpose |
 |---|---|
-| `src/groundedxrd/types.py` | Typed solver inputs and outputs |
-| `src/groundedxrd/solvers/peaks.py` | Baseline, noise estimate, peak finding |
-| `src/groundedxrd/solvers/bragg.py` | Bragg's law, cubic indexing with ambiguity |
-| `src/groundedxrd/contract.py` | Plan execution, template check, rendering |
-| `src/groundedxrd/planners.py` | Rule-based reference planner |
-| `src/groundedxrd/vlm.py` | Claude-backed systems: bare, free-form tools, contract |
-| `src/groundedxrd/structures.py` | Cubic structure prototypes, form factors, kinematic intensities |
-| `src/groundedxrd/synth.py` | Synthetic cubic patterns in difficulty tiers, with ground truth |
-| `src/groundedxrd/io.py` | Loaders: xy, wide CSV, RRUFF, CIF cells |
-| `src/groundedxrd/datasets.py` | Real measured patterns with reference cells |
+| `src/groundedlab/core/domain.py` | The `Domain` interface an instrument implements, and the registry |
+| `src/groundedlab/core/contract.py` | Plan execution, template check, rendering |
+| `src/groundedlab/core/records.py` | `StepRecord`, `Answer`, `Case`, JSON conversion |
+| `src/groundedlab/core/traceability.py` | Classifies each number in a report by provenance |
+| `src/groundedlab/core/vlm.py` | Claude-backed systems: bare, free-form tools, contract |
+| `src/groundedlab/core/bench.py` | Benchmark runner, summaries, CLI |
+| `src/groundedlab/xrd/domain.py` | The XRD domain: tools, bounds, units, free-form tools, answer schema |
+| `src/groundedlab/xrd/prompts.py` | XRD sentences of the prompts, narration field menu |
+| `src/groundedlab/xrd/claims.py` | XRD rules for the traceability classifier |
+| `src/groundedlab/xrd/bench.py` | XRD benchmark cases and scorer |
+| `src/groundedlab/xrd/planners.py` | Rule-based reference planner |
+| `src/groundedlab/xrd/types.py` | Typed solver inputs and outputs |
+| `src/groundedlab/xrd/solvers/peaks.py` | Baseline, noise estimate, peak finding |
+| `src/groundedlab/xrd/solvers/bragg.py` | Bragg's law, cubic indexing with ambiguity |
+| `src/groundedlab/xrd/structures.py` | Cubic structure prototypes, form factors, kinematic intensities |
+| `src/groundedlab/xrd/synth.py` | Synthetic cubic patterns in difficulty tiers, with ground truth |
+| `src/groundedlab/xrd/io.py` | Loaders: xy, wide CSV, RRUFF, CIF cells |
+| `src/groundedlab/xrd/datasets.py` | Real measured patterns with reference cells |
 | `data/manifest.json`, `scripts/` | Real-data manifest, fetch and evaluation scripts |
-| `src/groundedxrd/bench/run.py` | Benchmark and metrics |
-| `src/groundedxrd/bench/traceability.py` | Classifies each number in a report by provenance |
 
 ## Run
 
 ```bash
 pip install -e ".[dev]"
 pytest
-groundedxrd-bench -n 150 --out results/synth.json        # offline, no model
-groundedxrd-bench -n 150 --by-tier                       # one column per difficulty tier
-groundedxrd-bench -n 60 --tiers ka2,two_phase            # only some tiers
+groundedlab-bench --domain xrd -n 150 --out results/synth.json   # offline, no model
+groundedlab-bench --domain xrd -n 150 --by-tier                  # one column per difficulty tier
+groundedlab-bench --domain xrd -n 60 --tiers ka2,two_phase       # only some tiers
 ```
 
 ## Synthetic tiers
@@ -117,7 +128,7 @@ lines are buried, so a P or I sub-cell answer counts as wrong there.
 
 ## Model comparison
 
-`src/groundedxrd/vlm.py` runs the same Claude model three ways on the same
+`src/groundedlab/core/vlm.py` runs the same Claude model three ways on the same
 task, each given the same rendered plot of the pattern:
 
 | System | What the model does |
@@ -129,7 +140,7 @@ task, each given the same rendered plot of the pattern:
 ```bash
 pip install -e ".[vlm]"
 ant auth login   # or set ANTHROPIC_API_KEY
-groundedxrd-bench -n 30 --systems grounded,bare,tools,contract --out results/compare.json
+groundedlab-bench --domain xrd -n 30 --systems grounded,bare,tools,contract --out results/compare.json
 ```
 
 These three systems call the Claude API and are billed per case. Refusal
@@ -147,13 +158,49 @@ or truncated case is recorded as an error.
   output at its printed precision), `derived` (one step from solver outputs by a fixed
   operation set: Miller labels, h²+k²+l² integers, ratio sequences, counts of listed
   items, and bounded arithmetic on cited values), `constant` (the wavelength, notation
-  such as 2θ and Kα1) or `unsupported`. See `src/groundedxrd/bench/traceability.py` for
-  the exact rules and the chance-match risk of low-precision numbers.
+  such as 2θ and Kα1) or `unsupported`. See `src/groundedlab/core/traceability.py` for
+  the generic rules, and `src/groundedlab/xrd/claims.py` for the XRD rules and the
+  chance-match risk of low-precision numbers.
 - **unsupported measurements**: unsupported numbers that carry a unit or role (an angle,
   a length in Å, an intensity, a residual). This is the number to quote. Each row lists
   its unsupported tokens with context in `unsupported_tokens` for manual audit.
 - `untraceable_numbers` is the older single count (anything not matching a solver output),
   kept for comparison with earlier results.
+
+## Adding an instrument
+
+An instrument is one `Domain` object (`src/groundedlab/core/domain.py`), built in
+`src/groundedlab/<name>/domain.py` and passed to `register`; `get_domain("<name>")` and
+`groundedlab-bench --domain <name>` import that module on first use. Nothing in `core/`
+changes. `tests/core/toy_domain.py` is a complete example in about 250 lines (a
+thermometer log), and `tests/core/test_toy_domain.py` runs it through every part of the
+core. A domain provides:
+
+- **Solvers** that return frozen dataclasses. An output with `status` and `reason`
+  fields gets the bracketed status line.
+- **`tools`**: one `Tool` per solver the planner may call: name, function, one-line
+  description, `bounds` for every numeric argument (type, low, high), `refs` for
+  arguments that point to an earlier step (with the output type required), whether it
+  runs on the sample (`on_sample`) and what it `returns`. Defaults are read from the
+  function signature.
+- **`units`**: field leaf name to the suffix the renderer appends (`" K"`, `" nm"`,
+  `" %"`). **`prose_symbols`**: any non-ASCII letters the prose may use.
+- **`statuses`**, **`committed`** (the statuses that claim a definite answer, used for
+  the confident-wrong rate) and **`no_status`** (the status line when no such step ran).
+- **`summary(sample)`**: non-numeric context for the planner, without the sample's name.
+  **`render_image(sample)`**: PNG bytes for the model.
+- **`prompts`**: a `Prompts` with the task statement, the domain sentences of the plan
+  and narration prompts, and per-status narration guidance. **`field_menu`**: which
+  fields to offer for narration, with meaning and format. **`text_fields`**,
+  **`integer_fields`**: leaves that are not floats.
+- **`free_tools`**, **`answer_schema`**, **`parse_answer`** for the `bare` and `tools`
+  systems, and **`report_answer`** to build the same answer type from a contract report.
+- **`claims`**: a `ClaimRules` with the vocabulary for classifying numbers: units and
+  role cues as they appear in free text, the dimension of each field, count nouns,
+  task constants, and any notation, labels or cued integers specific to the field.
+- **`benchmark`**: a `Benchmark` with tiers, a case builder, a scorer returning the
+  domain's metrics and a correctness flag, the metrics to average, the rule-based
+  planner, and optional measured datasets for `--real`.
 
 ## Not done yet
 

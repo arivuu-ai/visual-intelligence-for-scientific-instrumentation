@@ -1,4 +1,4 @@
-# Prior-art survey for groundedxrd
+# Prior-art survey for groundedlab
 
 Survey date: December 2026. Scope: what already exists around the four things this
 project does (a render-only "verification contract", classical perception on raw
