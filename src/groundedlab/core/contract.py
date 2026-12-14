@@ -297,14 +297,22 @@ def available_fields(records: list[StepRecord]) -> dict[str, Any]:
 
 def _show(value: Any, spec: str = "") -> str:
     """Format a solver value. A float keeps at least MIN_SIG_FIGS significant
-    figures whatever precision was asked for, and never uses e-notation."""
+    figures whatever precision was asked for, and never uses e-notation. With a
+    `g` format trailing zeros are dropped, but not so far that a float reads as
+    a bare integer of fewer than MIN_SIG_FIGS digits: "5" would claim a count
+    where the solver gave a rounded measurement."""
     if not isinstance(value, float) or not math.isfinite(value):
         return str(value)
     exponent = math.floor(math.log10(abs(value))) if value else 0
     digits, kind = (int(spec[0]), spec[1]) if spec else (6, "g")
     decimals = digits if kind == "f" else max(0, digits - 1 - exponent)
     text = format(value, f".{max(decimals, MIN_SIG_FIGS - 1 - exponent)}f")
-    return text.rstrip("0").rstrip(".") if kind == "g" and "." in text else text
+    if kind != "g" or "." not in text:
+        return text
+    short = text.rstrip("0").rstrip(".")
+    if "." in short or len(short.lstrip("-")) >= MIN_SIG_FIGS:
+        return short
+    return format(value, f".{max(0, MIN_SIG_FIGS - 1 - exponent)}f")
 
 
 def render(domain: Domain, template: str, records: list[StepRecord]) -> Report:
