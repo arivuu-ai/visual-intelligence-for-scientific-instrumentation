@@ -110,6 +110,10 @@ class Domain:
     claims: ClaimRules = GENERIC
     prose_symbols: str = ""  # characters allowed in prose beyond the base alphabet
     text_fields: frozenset[str] = frozenset()  # leaves holding strings (status, reason are known)
+    # What the task gives for this one sample, as text (an instrument setting from the
+    # file header, say). Appended to the task of the bare and tools systems and to the
+    # plan prompt; never shown when a template is written.
+    case_text: Callable[[Any], str] | None = None
     integer_fields: frozenset[str] = frozenset()  # leaves holding integers (count is known)
 
     def __post_init__(self) -> None:
@@ -131,6 +135,11 @@ class Domain:
 
     def tool(self, name: str) -> Tool | None:
         return next((t for t in self.tools if t.name == name), None)
+
+    def given(self, sample: Any) -> str:
+        """The per-sample text, as a paragraph to append to a prompt, or ''."""
+        text = self.case_text(sample) if self.case_text else ""
+        return f"\n\n{text}" if text else ""
 
     def unit(self, key: str) -> str:
         """The renderer's unit suffix for a dotted field name, or ''."""

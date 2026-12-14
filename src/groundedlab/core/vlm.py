@@ -174,7 +174,7 @@ def _json(response: Any) -> dict:
 def bare_system(domain: Domain, sample: Any, client: anthropic.Anthropic | None = None) -> Answer:
     client = client or anthropic.Anthropic()
     image = _image_block(domain.render_image(sample))
-    content = [image, {"type": "text", "text": domain.prompts.task}]
+    content = [image, {"type": "text", "text": domain.prompts.task + domain.given(sample)}]
     data = _json(_create(client, domain.answer_schema, [{"role": "user", "content": content}]))
     return domain.parse_answer(data, [])  # nothing the model wrote is solver-backed
 
@@ -203,6 +203,7 @@ def _run_free_tool(domain: Domain, name: str, args: dict, sample: Any) -> Any:
 def tools_system(domain: Domain, sample: Any, client: anthropic.Anthropic | None = None) -> Answer:
     client = client or anthropic.Anthropic()
     prompt = domain.prompts.task + " Solver tools that operate on the raw data are available."
+    prompt += domain.given(sample)
     image = _image_block(domain.render_image(sample))
     messages: list = [{"role": "user", "content": [image, {"type": "text", "text": prompt}]}]
     schemas = [t.schema for t in domain.free_tools]
@@ -373,14 +374,22 @@ class VLMPlanner:
     """`contract.Planner` backed by Claude. It sees the image but can only plan and narrate."""
 
     def __init__(
-        self, domain: Domain, client: anthropic.Anthropic, png: bytes, max_template_tries: int = 3
+        self,
+        domain: Domain,
+        client: anthropic.Anthropic,
+        png: bytes,
+        max_template_tries: int = 3,
+        given: str = "",
     ):
-        self.domain, self.client, self.png = domain, client, png
+        self.domain, self.client, self.png, self.given = domain, client, png, given
         self.max_template_tries = max_template_tries
         self.template_retries = 0
 
     def plan(self, summary: dict[str, Any]) -> Plan:
-        content = [_image_block(self.png), {"type": "text", "text": plan_prompt(self.domain)}]
+        # The planner gets what the other systems are given, so the comparison is fair.
+        # It cannot pass it on: arguments are bounded and a template may hold no digit.
+        text = plan_prompt(self.domain) + self.given
+        content = [_image_block(self.png), {"type": "text", "text": text}]
         schema = plan_schema(self.domain)
         data = _json(_create(self.client, schema, [{"role": "user", "content": content}]))
         return Plan(tuple(Step(s["id"], s["tool"], dict(s["args"])) for s in data["steps"]))
@@ -417,5 +426,5 @@ def contract_system(
     domain: Domain, sample: Any, client: anthropic.Anthropic | None = None
 ) -> Answer:
     client = client or anthropic.Anthropic()
-    planner = VLMPlanner(domain, client, domain.render_image(sample))
+    planner = VLMPlanner(domain, client, domain.render_image(sample), given=domain.given(sample))
     return domain.report_answer(run(domain, planner, sample))

@@ -23,6 +23,7 @@ from groundedlab.core.traceability import ClaimRules, Constant
 class Log:
     readings: tuple[float, ...]  # kelvin, in time order
     name: str = ""
+    set_point: float | None = None  # kelvin the bath was set to, from the log's header
 
 
 @dataclass(frozen=True)
@@ -79,6 +80,11 @@ def render_image(log: Log) -> bytes:
     header = struct.pack(">IIBBBBB", 1, 1, 8, 0, 0, 0, 0)
     pixels = zlib.compress(b"\x00\x80")
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", pixels) + chunk(b"IEND", b"")
+
+
+def case_text(log: Log) -> str:
+    """What the task gives for this one log, beyond the picture."""
+    return f"The bath was set to {log.set_point:.2f} K." if log.set_point is not None else ""
 
 
 def field_menu(available_fields: list[str], status: str) -> list[tuple[str, str, str]]:
@@ -252,5 +258,6 @@ THERMO = Domain(
         legacy_notation=(r"He-\d",),
     ),
     prose_symbols="°",
+    case_text=case_text,
     integer_fields=frozenset({"n_used"}),
 )

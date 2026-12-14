@@ -85,26 +85,25 @@ ANSWER_SCHEMA = {
 }
 
 
-def _caption(image: SemImage) -> str:
+def case_text(image: SemImage) -> str:
+    """The two values the task gives from the file header."""
     bar = f"{image.scale_bar_nm:g} nm" if image.scale_bar_nm else "not declared"
-    return f"Metadata: pixel size {image.pixel_size_nm:.4g} nm per pixel; scale bar {bar}."
+    return (
+        f"Metadata of this image: pixel size {image.pixel_size_nm:.4g} nm per pixel; "
+        f"declared scale bar length {bar}."
+    )
 
 
 def render_png(image: SemImage) -> bytes:
-    """The micrograph with its info strip, and under it a caption band with the
-    two metadata values: the only per-case text channel to a model."""
-    from PIL import Image, ImageDraw, ImageFont
+    """The micrograph with its info strip, as saved."""
+    from PIL import Image
 
     px = image.pixels
     if px.dtype != np.uint8:
         lo, hi = np.percentile(px, [0.1, 99.9])
         px = np.clip((px.astype(float) - lo) / max(float(hi - lo), 1e-12) * 255, 0, 255).astype(np.uint8)
-    band = 30
-    canvas = Image.new("L", (px.shape[1], px.shape[0] + band), 255)
-    canvas.paste(Image.fromarray(px), (0, 0))
-    ImageDraw.Draw(canvas).text((6, px.shape[0] + 6), _caption(image), fill=0, font=ImageFont.load_default(size=15))
     buf = io.BytesIO()
-    canvas.save(buf, format="PNG")
+    Image.fromarray(px).save(buf, format="PNG")
     return buf.getvalue()
 
 
@@ -113,10 +112,6 @@ def _numbers(args: dict[str, Any], names: tuple[str, ...]) -> dict[str, float]:
 
 
 _SEG_ARGS = ("threshold_offset", "min_diameter_px", "split_neck_ratio")
-
-
-def _free_metadata(image: SemImage, args: dict[str, Any]) -> Any:
-    return {"pixel_size_nm": image.pixel_size_nm, "declared_scale_bar_nm": image.scale_bar_nm}
 
 
 def _free_calibration(image: SemImage, args: dict[str, Any]) -> Any:
@@ -151,10 +146,6 @@ _SEG_DOC = {
     "split_neck_ratio": "Higher cuts touching particles apart more readily. Default 0.9.",
 }
 FREE_TOOLS = (
-    FreeTool(
-        _schema("read_metadata", "Pixel size (nm per pixel) and declared scale bar length (nm) from the file header."),
-        _free_metadata,
-    ),
     FreeTool(
         _schema(
             "check_calibration",
@@ -245,6 +236,7 @@ SEM = register(
         free_tools=FREE_TOOLS,
         claims=CLAIMS,
         text_fields=TEXT_FIELDS,
+        case_text=case_text,
         integer_fields=INTEGER_FIELDS,
     )
 )

@@ -408,6 +408,35 @@ def test_contract_system_plans_narrates_and_retries(vlm, calm):
     assert vlm.reset_usage()["requests"] == 4
 
 
+def test_case_text_reaches_every_system_but_not_the_narration(vlm, calm):
+    import dataclasses
+
+    from fake_client import FakeClient, response, text
+
+    assert THERMO.given(calm) == ""  # nothing given: the prompts are exactly the domain's
+    set_log = dataclasses.replace(calm, set_point=301.25)
+    given = "\n\nThe bath was set to 301.25 K."
+    assert THERMO.given(set_log) == given
+    assert dataclasses.replace(THERMO, case_text=None).given(set_log) == ""
+
+    plan = {"steps": [{"id": "avg", "tool": "mean_temperature", "args": {}}]}
+    client = FakeClient(
+        response(text(ANSWER)),
+        response(text(ANSWER)),
+        response(text(plan)),
+        response(text({"template": "The mean is {{avg.mean:.2f}}."})),
+    )
+    vlm.bare_system(THERMO, set_log, client)
+    vlm.tools_system(THERMO, set_log, client)
+    answer = vlm.contract_system(THERMO, set_log, client)
+    bare, tools, planning, narration = (c["messages"][0]["content"] for c in client.calls)
+    assert bare[1]["text"] == THERMO.prompts.task + given
+    assert tools[1]["text"].startswith(THERMO.prompts.task) and tools[1]["text"].endswith(given)
+    assert planning[1]["text"] == vlm.plan_prompt(THERMO) + given
+    # A template is written without any value in view, given or measured.
+    assert "301.25" not in narration and "301.25" not in answer.text
+
+
 def answer_fields(log):
     plan = Plan((Step("avg", "mean_temperature", {"trim": 0.1}),))
     return contract.available_fields(execute(plan, log))

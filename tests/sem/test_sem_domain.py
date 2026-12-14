@@ -90,15 +90,22 @@ def test_summary_carries_no_number_and_no_name(cases):
     assert all(c.sample.name == "" for c in SEM.benchmark.build_cases(2, 0, ("clean",)))
 
 
-def test_image_is_the_micrograph_with_strip_and_metadata_caption(cases):
+def test_image_is_the_micrograph_with_its_strip_and_nothing_else(cases):
     from PIL import Image
 
     sample = cases["measured"].image
     png = Image.open(io.BytesIO(render_png(sample)))
-    assert png.size == (sample.pixels.shape[1], sample.pixels.shape[0] + 30)
-    assert (png.crop((0, 0, png.width, sample.pixels.shape[0])).tobytes()) == sample.pixels.tobytes()
+    assert png.size == sample.pixels.shape[::-1] and png.tobytes() == sample.pixels.tobytes()
     float_image = replace(sample, pixels=sample.pixels / 255.0)
     assert Image.open(io.BytesIO(render_png(float_image))).size == png.size
+
+
+def test_metadata_is_given_as_text(cases):
+    sample = cases["measured"].image
+    text = SEM.case_text(sample)
+    assert f"pixel size {sample.pixel_size_nm:.4g} nm per pixel" in text and "length 1000 nm" in text
+    assert "not declared" in SEM.case_text(replace(sample, scale_bar_nm=None))
+    assert SEM.given(sample) == "\n\n" + text
 
 
 @pytest.mark.parametrize(
@@ -267,7 +274,8 @@ def test_bare_system(vlm, cases):
     call = client.calls[0]
     assert call["output_config"]["format"]["schema"] == SEM.answer_schema
     picture, prompt = call["messages"][0]["content"]
-    assert picture["source"]["media_type"] == "image/png" and prompt["text"] == SEM.prompts.task
+    assert picture["source"]["media_type"] == "image/png"
+    assert prompt["text"] == SEM.prompts.task + "\n\n" + SEM.case_text(cases["measured"].image)
     row = bench.score(SEM, answer, cases["measured"].truth)
     assert row["confident_wrong"] and row["claims_unsupported"] == 2  # median off by a tenth, nothing backed
     silent = vlm.bare_system(SEM, cases["abstain"].image, client)
@@ -284,7 +292,6 @@ def test_tools_system(vlm, cases):
                  report=f"{dist.n_used} particles, median diameter {dist.median_diameter_nm:.1f} nm, about 7 % spread.")  # fmt: skip
     client = FakeClient(
         response(
-            tool_use("t1", "read_metadata"),
             tool_use("t2", "check_calibration"),
             tool_use("t3", "segment_particles", min_diameter_px=5),
             tool_use("t4", "size_distribution", min_particles=20),
@@ -296,11 +303,9 @@ def test_tools_system(vlm, cases):
     )
     answer = vlm.tools_system(SEM, sample, client)
     first, second = client.calls
-    assert [t["name"] for t in first["tools"]] == [
-        "read_metadata", "check_calibration", "segment_particles", "size_distribution",
-    ]  # fmt: skip
-    meta, cal, seg, sizes, bad_value, unknown = second["messages"][-1]["content"]
-    assert json.loads(meta["content"]) == {"pixel_size_nm": sample.pixel_size_nm, "declared_scale_bar_nm": 1000.0}
+    assert [t["name"] for t in first["tools"]] == ["check_calibration", "segment_particles", "size_distribution"]
+    assert first["messages"][0]["content"][1]["text"].endswith(SEM.case_text(sample))
+    cal, seg, sizes, bad_value, unknown = second["messages"][-1]["content"]
     assert json.loads(cal["content"])["verdict"] == "consistent"
     listed = json.loads(seg["content"])
     assert len(listed["whole_particle_diameters_px"]) == dist.n_used and "particles" not in listed
@@ -343,7 +348,7 @@ def test_contract_system(vlm, cases):
     assert row["correct"] and row["claims_unsupported"] == 0 and not row["confident_wrong"]
     plan_call, first, second, third = client.calls
     prompt = plan_call["messages"][0]["content"][1]["text"]
-    assert prompt == vlm.plan_prompt(SEM) and "tolerance_fraction" not in prompt
+    assert prompt == vlm.plan_prompt(SEM) + "\n\n" + SEM.case_text(sample) and "tolerance_fraction" not in prompt
     assert "segment_particles step" in prompt and "threshold_offset -0.1 to 0.1" in prompt
     narrate = first["messages"][0]["content"]
     assert "{{dist.median_diameter_nm:.0f}}" in narrate and "a careful electron microscopist" in narrate

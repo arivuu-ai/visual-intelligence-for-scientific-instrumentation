@@ -7,15 +7,12 @@ from __future__ import annotations
 
 from ..core.domain import Prompts
 
-# The task text is the same for every case, so the two metadata values of a
-# case reach the model through the caption band that `render_image` adds under
-# the micrograph (and through the read_metadata tool where tools exist).
+# The two metadata values of a case follow this text through `Domain.case_text`.
 TASK = (
     "The image is a scanning electron micrograph of particles on a substrate, with the "
-    "instrument's annotation strip and scale bar at the bottom. The caption band under the "
-    "strip is not part of the micrograph: it states the two values taken from the file "
-    "metadata, the pixel size in nm per pixel and the declared length of the scale bar in "
-    "nm. Report the number of particles that lie wholly inside the field of view (not cut "
+    "instrument's annotation strip and scale bar at the bottom. Two values from the file "
+    "metadata are given below as text: the pixel size in nm per pixel and the declared "
+    "length of the scale bar in nm. Report the number of particles that lie wholly inside the field of view (not cut "
     "by the frame; the strip is not part of the field), and the median, 10th percentile "
     "(d10) and 90th percentile (d90) of their equivalent circular diameter in nm. The "
     "metadata can be wrong, so check that the drawn scale bar agrees with it. Use status "
@@ -27,8 +24,7 @@ TASK = (
 
 PLAN_INTRO = (
     "The image is a scanning electron micrograph of bright particles on a darker substrate, "
-    "with the instrument's annotation strip and scale bar at the bottom and a caption band "
-    "stating the metadata. The aim is the number of particles wholly inside the field of view "
+    "with the instrument's annotation strip and scale bar at the bottom. The aim is the number of particles wholly inside the field of view "
     "and the distribution of their equivalent circular diameter in nanometres."
 )
 
