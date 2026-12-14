@@ -215,7 +215,7 @@ def _check_prose(domain: Domain, prose: str) -> None:
     m = _LOOKALIKE.search(prose)
     if m:
         raise ContractViolation(f"template contains letters that read as a number: {m.group(0)!r}")
-    # Also catch sevenPeaks, se-ven and s e v e n.
+    # Also catch sevenItems, se-ven and s e v e n.
     split = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", prose)
     joined = _SPELLED_OUT.sub(lambda s: re.sub("[ -]", "", s.group(0)), split)
     for text in (split, split.replace("-", ""), joined):

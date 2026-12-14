@@ -24,9 +24,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from groundedxrd.io import read_cif_cell  # noqa: E402
+from groundedlab.xrd.io import read_cif_cell  # noqa: E402
 
-USER_AGENT = "groundedxrd-fetch/0.1 (research data download script)"
+USER_AGENT = "groundedlab-fetch/0.1 (research data download script)"
 PAUSE_S = 6.0  # crystallography.net asks for Crawl-delay: 5
 
 

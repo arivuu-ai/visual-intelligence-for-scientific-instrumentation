@@ -15,10 +15,10 @@ from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests" / "xrd"))
 from hard_cases import CONDITIONS, evaluate  # noqa: E402
 
-from groundedxrd.solvers import find_peaks, index_cubic  # noqa: E402
+from groundedlab.xrd.solvers import find_peaks, index_cubic  # noqa: E402
 
 
 def sweep(n: int, seed: int, only: list[str] | None = None) -> dict[str, list[dict]]:

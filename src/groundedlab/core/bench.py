@@ -133,7 +133,7 @@ def print_table(summaries: dict[str, dict]) -> None:
 
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
-    ap.add_argument("--domain", required=True, help="instrument domain, e.g. xrd")
+    ap.add_argument("--domain", required=True, help="name of the instrument domain")
     ap.add_argument("-n", type=int, default=150)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--tiers", default=None, help="comma-separated, used in rotation; default all")

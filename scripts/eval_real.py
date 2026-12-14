@@ -25,14 +25,15 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from groundedxrd.contract import run  # noqa: E402
-from groundedxrd.datasets import load_case, load_manifest, symmetry_allowed_lines  # noqa: E402
-from groundedxrd.io import CU_KA2  # noqa: E402
-from groundedxrd.planners import RuleBasedPlanner  # noqa: E402
-from groundedxrd.solvers import index_cubic  # noqa: E402
-from groundedxrd.types import CU_KA1, IndexResult, PeakList  # noqa: E402
+from groundedlab.core.contract import run  # noqa: E402
+from groundedlab.xrd.datasets import load_case, load_manifest, symmetry_allowed_lines  # noqa: E402
+from groundedlab.xrd.domain import XRD  # noqa: E402
+from groundedlab.xrd.io import CU_KA2  # noqa: E402
+from groundedlab.xrd.planners import RuleBasedPlanner  # noqa: E402
+from groundedlab.xrd.solvers import index_cubic  # noqa: E402
+from groundedlab.xrd.types import CU_KA1, IndexResult, PeakList  # noqa: E402
 
-A_TOL = 2e-3  # relative, the benchmark's tolerance (bench/run.py: score)
+A_TOL = 2e-3  # relative, the benchmark's tolerance (xrd/bench.py: score)
 MATCH_DEG = 0.15  # index_cubic's default line tolerance
 SAT_DEG = 0.12  # tolerance for naming a spurious line
 QUARTZ = (20.86, 26.64)  # strongest quartz lines, Cu K-alpha
@@ -142,7 +143,7 @@ def evaluate(data_dir: Path | None = None) -> list[dict]:
     rows = []
     for case in cases:
         pattern, truth = load_case(case, data_dir)
-        report = run(RuleBasedPlanner(), pattern)
+        report = run(XRD, RuleBasedPlanner(), pattern)
         peaks = next(r.output for r in report.records if isinstance(r.output, PeakList))
         index = next(r.output for r in report.records if isinstance(r.output, IndexResult))
 
