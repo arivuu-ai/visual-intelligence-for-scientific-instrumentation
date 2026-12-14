@@ -6,10 +6,11 @@ hook the core calls is set here, and nothing in `groundedlab.core` knows it.
 
 from __future__ import annotations
 
+import dataclasses
 import statistics
 import struct
 import zlib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from groundedlab.core.contract import Plan, Report, Step, available_fields, last_status
 from groundedlab.core.domain import Benchmark, Domain, FreeTool, Prompts, Tool
@@ -34,6 +35,15 @@ class Reading:
     n_used: int
     status: str  # steady | drifting | unreliable
     reason: str = ""
+    # Working data for later steps: too long to cite, so kept out of every report.
+    kept: tuple[float, ...] = field(default=(), metadata={"cite": False})
+
+
+@dataclass(frozen=True)
+class SensorCheck:
+    n_readings: int
+    status: str  # steady | unreliable
+    reason: str = ""
 
 
 @dataclass(frozen=True)
@@ -55,11 +65,18 @@ def mean_temperature(log: Log, trim: float = 0.0) -> Reading:
         status, reason = "drifting", "the halves of the log disagree"
     else:
         status, reason = "steady", ""
-    return Reading(mean, spread, 100.0 * len(kept) / len(ordered), len(kept), status, reason)
+    return Reading(mean, spread, 100.0 * len(kept) / len(ordered), len(kept), status, reason, tuple(kept))
+
+
+def check_sensor(log: Log) -> SensorCheck:
+    """A supporting check: it says whether the log is long enough, not what the mean is."""
+    n = len(log.readings)
+    return SensorCheck(n, "steady", "") if n >= 6 else SensorCheck(n, "unreliable", f"only {n} readings logged")
 
 
 def excess(reading: Reading, limit: float = 300.0) -> Excess:
-    return Excess(reading.mean - limit)
+    """Uses the readings the averaging kept, which no report can cite."""
+    return Excess(statistics.fmean(reading.kept) - limit)
 
 
 # --- hooks ----------------------------------------------------------------------
@@ -268,3 +285,9 @@ THERMO = Domain(
     case_constants=case_constants,
     integer_fields=frozenset({"n_used"}),
 )
+
+# The same domain with a supporting tool whose status is not the report's.
+CHECK = Tool(
+    "check_sensor", check_sensor, "checks that the log is long enough", returns=SensorCheck, decides_status=False
+)
+THERMO_CHECKED = dataclasses.replace(THERMO, name="thermo_checked", tools=(*THERMO.tools, CHECK))

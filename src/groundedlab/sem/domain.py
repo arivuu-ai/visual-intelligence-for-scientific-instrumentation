@@ -30,6 +30,7 @@ TOOLS = (
         tools.check_calibration,
         "measures the drawn scale bar in pixels and compares it with the metadata",
         returns=Calibration,
+        decides_status=False,
     ),
     Tool(
         "segment_particles",
@@ -41,6 +42,7 @@ TOOLS = (
             "split_neck_ratio": (float, 0.7, 0.95),
         },
         returns=Segmentation,
+        decides_status=False,
     ),
     Tool(
         "size_distribution",
@@ -196,13 +198,13 @@ def parse_answer(data: dict[str, Any], traceable: list[str]) -> SemAnswer:
 
 
 def report_answer(report: Report) -> SemAnswer:
-    """The answer is the last size_distribution step. Without one nothing was
-    measured, whatever the other steps returned."""
+    """Only size_distribution decides the status, so without one the core reports
+    "none": nothing was measured, whatever the other steps returned."""
     outputs = (r.output for r in reversed(report.records))
     dist = next((o for o in outputs if isinstance(o, SizeDistribution)), None)
     flat = available_fields(list(report.records))
     answer = SemAnswer(
-        status=dist.status if dist else "abstain",
+        status="abstain" if report.status == "none" else report.status,
         text=report.text,
         traceable_values=[str(flat[k]) for k in report.used_fields],
         traceable_fields={k: flat[k] for k in report.used_fields},

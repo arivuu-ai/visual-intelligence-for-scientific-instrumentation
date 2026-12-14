@@ -8,9 +8,12 @@ in a report, and a benchmark. The core never looks inside a sample or a truth.
 Conventions the core relies on:
 
 - A tool returns a (frozen) dataclass. Its fields, flattened to dotted names, are
-  what a template may cite.
+  what a template may cite. A field declared with `metadata={"cite": False}` is
+  working data for later steps only and is never cited, shown or sent to a model.
 - A tool output with `status` and `reason` attributes gets a renderer-written
   status line; `Domain.committed` names the statuses that claim a definite answer.
+  The report's own status is that of the last such step whose tool has
+  `decides_status` (the default).
 - Defaults of numeric arguments are read from the tool function's signature.
 """
 
@@ -42,6 +45,10 @@ class Tool:
     on_sample: bool = True
     returns: type | None = None  # output type, so prompts can say what a reference points to
     advertised: tuple[str, ...] | None = None  # arguments offered to a model; default all
+    # Whether this tool's status is the report's. A tool that only supports the answer
+    # (a check, a preparation step) sets False: its status never stands for the report,
+    # and the renderer states it only when it is not one of `Domain.committed`.
+    decides_status: bool = True
 
     @property
     def offered(self) -> tuple[str, ...]:

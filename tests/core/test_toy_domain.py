@@ -108,6 +108,49 @@ def test_status_line_carries_the_reason_and_every_status_bearing_step():
     assert lines[-1] == "[solver settings changed from the defaults by the planner: cut.args.trim = 0.1]"
 
 
+def test_only_deciding_tools_set_the_report_status():
+    from toy_domain import THERMO_CHECKED
+
+    short, drift = make_log("short", 2)[0], make_log("drift", 4)[0]
+    avg, check = Step("avg", "mean_temperature"), Step("check", "check_sensor")
+    go = lambda steps, log, text="Checked.": contract.render(  # noqa: E731
+        THERMO_CHECKED, text, contract.execute(THERMO_CHECKED, Plan(steps), log)
+    )
+    # A supporting step that went well gets no line and never stands for the report, in any order.
+    for steps in ((avg, check), (check, avg)):
+        report = go(steps, drift)
+        assert report.text == "[solver status of step avg: drifting: the halves of the log disagree]\nChecked."
+        assert report.status == "drifting"
+    # One that did not is still disclosed, after and apart from the report's own status.
+    report = go((check, avg), short)
+    assert report.text.splitlines()[:2] == [
+        "[solver status of step avg: unreliable: only 5 readings were kept]",
+        "[solver status of supporting step check: unreliable: only 5 readings logged]",
+    ]
+    assert "check.status" in report.used_fields and "[check.reason = only 5 readings logged" in report.provenance
+    # With no deciding step the report has the domain's no-status line, whatever the check says.
+    for log, extra in ((drift, []), (short, ["[solver status of supporting step check: unreliable: only 5 readings logged]"])):
+        report = go((check,), log)
+        assert report.text.splitlines() == ["[solver status: no averaging step was run]", *extra, "Checked."]
+        assert report.status == "none"
+
+    class Planner:
+        def plan(self, summary):
+            return Plan((avg, check))
+
+        def narrate(self, available_fields, status):
+            self.status = status
+            return "Checked."
+
+    planner = Planner()
+    contract.run(THERMO_CHECKED, planner, drift)
+    assert planner.status == "drifting"  # not the check's "steady", though it ran last
+    records = contract.execute(THERMO_CHECKED, Plan((avg, check)), drift)
+    assert contract.last_status(records) == "steady" and contract.last_status(records, THERMO_CHECKED) == "drifting"
+    # Every tool decides unless it says otherwise, so a domain that sets nothing is unchanged.
+    assert all(t.decides_status for t in THERMO.tools) and run(RulePlanner(), drift).status == "drifting"
+
+
 def test_steps_without_a_status_get_the_domains_no_status_line(calm):
     assert run(Fake("Nothing.", Plan(())), calm).text == "[solver status: no averaging step was run]\nNothing."
     # `excess` returns no status, so only the averaging step is reported.
@@ -223,6 +266,32 @@ def test_score_row_has_domain_metrics_status_and_traceability(calm):
     assert [t["kind"] for t in row["unsupported_tokens"]] == ["temperature", "count"]
     hedged = ThermoAnswer("drifting", "No mean.", [], None, 301.5)
     assert bench.score(THERMO, hedged, truth)["confident_wrong"] is False
+
+
+def test_a_field_marked_not_citable_is_passed_on_but_never_shown(calm):
+    import copy
+    import dataclasses
+
+    from groundedlab.core.records import to_jsonable
+
+    plan = Plan((Step("avg", "mean_temperature"), Step("over", "excess", {"reading": "$avg"})))
+    avg, over = execute(plan, calm)
+    reading = avg.output
+    assert len(reading.kept) == 40 and "kept" not in to_jsonable(reading)
+    assert not any("kept" in name for name in contract.available_fields([avg, over]))
+    assert over.output.above == pytest.approx(reading.mean - 300.0)  # the next step did receive it
+    assert not any("kept" in name for name, _, _ in THERMO.field_menu(sorted(avg.flat), "steady"))
+    with pytest.raises(ContractViolation, match="no solver output"):
+        render("The readings were {{avg.kept}}.", [avg])
+    report = run(RulePlanner(), calm)
+    assert "kept" not in report.full_text and "kept" not in json.dumps(to_jsonable(report.records[0]))
+    free = THERMO.free_tools[0].run(calm, {})
+    assert "kept" not in free and free["n_used"] == 40
+    # It is an ordinary field of the object: copies keep it.
+    for clone in (dataclasses.replace(reading, reason="x"), copy.copy(reading), copy.deepcopy(reading)):
+        assert clone.kept == reading.kept
+    # Nested in a list or a dict it is left out as well.
+    assert to_jsonable({"a": [reading]})["a"][0] == to_jsonable(reading)
 
 
 # --- benchmark runner -------------------------------------------------------------

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field, fields, is_dataclass
 from typing import Any
 
 import numpy as np
@@ -51,8 +51,16 @@ def has_status(output: Any) -> bool:
 
 
 def to_jsonable(obj: Any) -> Any:
-    if hasattr(obj, "__dataclass_fields__"):
-        return to_jsonable(asdict(obj))
+    """Plain JSON values. A dataclass field declared with `metadata={"cite": False}`
+    is left out: it stays on the object, so a later step that refers to this output
+    still receives it, but it is never flattened into citable fields, offered for
+    narration, printed, or sent to a model."""
+    if is_dataclass(obj) and not isinstance(obj, type):
+        return {
+            f.name: to_jsonable(getattr(obj, f.name))
+            for f in fields(obj)
+            if f.metadata.get("cite", True)
+        }
     if isinstance(obj, dict):
         return {k: to_jsonable(v) for k, v in obj.items()}
     if isinstance(obj, (list, tuple)):

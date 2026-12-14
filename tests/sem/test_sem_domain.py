@@ -1,6 +1,7 @@
 """The SEM domain run through the generic core: contract, renderer, traceability,
 benchmark runner and the model systems against a scripted client."""
 
+import copy
 import io
 import json
 from dataclasses import replace
@@ -12,6 +13,7 @@ from handbuilt import disc_field, grid_discs, image
 from groundedlab.core import bench, contract
 from groundedlab.core.contract import ContractViolation, Plan, Step
 from groundedlab.core.domain import get_domain
+from groundedlab.core.records import to_jsonable
 from groundedlab.core.traceability import classify
 from groundedlab.sem import solvers
 from groundedlab.sem.bench import SemAnswer, score
@@ -47,7 +49,9 @@ def test_rule_baseline_report_has_status_units_and_provenance(cases, reports, st
     report, truth = reports[status], cases[status].truth
     first, *_ = report.text.splitlines()
     assert first.startswith(f"[solver status of step dist: {status}")
-    assert report.text.count("[solver status") == 1  # only the distribution carries the status
+    # Only the distribution decides the status; a supporting step is stated when it is not "measured".
+    assert report.text.count("[solver status of step") == 1 and report.status == status
+    assert report.text.count("[solver status of supporting step") == (status == "abstain")
     assert " px" in report.narrative and " nm/px" in report.narrative
     assert "[cal.bar_length_px = " in report.provenance and "from check_calibration()]" in report.provenance
     answer = SEM.report_answer(report)
@@ -59,6 +63,7 @@ def test_rule_baseline_report_has_status_units_and_provenance(cases, reports, st
         assert answer.median_nm is None and answer.count is None and not row["answered"]
         assert "median" not in report.narrative and "mismatch" in report.narrative
         assert "declares" in first
+        assert report.text.splitlines()[1].startswith("[solver status of supporting step cal: abstain: bar is")
     else:
         assert row["correct"] and f"{answer.median_nm:.0f} nm" in report.narrative
         assert "[dist.median_diameter_nm = " in report.provenance
@@ -73,6 +78,9 @@ def test_only_scalars_are_citable(cases):
     assert not any("particles." in k or "area" in k for k in flat)
     seg = records[1].output
     assert seg.n_particles == seg.particle_set.n_particles > 10
+    assert "particle_set" not in to_jsonable(seg) and "particle_set" not in repr(seg)
+    for clone in (replace(seg, n_blobs=0), copy.copy(seg), copy.deepcopy(seg)):
+        assert clone.particle_set == seg.particle_set  # a real field: copies keep it
     for key in flat:
         leaf = key.rsplit(".", 1)[-1]
         assert (SEM.unit(key) == " px") == leaf.endswith("_px")
@@ -151,7 +159,8 @@ def test_a_plan_without_a_distribution_commits_to_nothing(cases):
             return "The segmentation found {{seg.n_particles}} bright regions."
 
     report = run(Planner(), cases["measured"].image)
-    assert report.text.startswith("[solver status: no size distribution step was run]")
+    assert report.text.startswith("[solver status: no size distribution step was run]\nThe segmentation")
+    assert report.status == "none"
     answer = SEM.report_answer(report)
     assert (answer.status, answer.median_nm, answer.count) == ("abstain", None, None)
 

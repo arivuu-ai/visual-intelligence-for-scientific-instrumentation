@@ -280,6 +280,7 @@ class Report:
     used_fields: tuple[str, ...]
     records: tuple[StepRecord, ...]
     narrative: str = ""  # the filled template alone
+    status: str = "none"  # of the last step whose tool decides it; "none" if no such step ran
     provenance: str = ""  # one line per value shown: field path, full value, solver call
 
     @property
@@ -324,16 +325,25 @@ def render(domain: Domain, template: str, records: list[StepRecord]) -> Report:
     narrative = prose[0] + "".join(
         value(key, spec, prose[i + 1]) + prose[i + 1] for i, (key, spec) in enumerate(holes)
     )
-    # Disclosures the planner cannot omit: the status of every step that reports
-    # one and every solver setting it moved off the default.
-    status = []
+    # Disclosures the planner cannot omit: the status of every step that decides
+    # the report's, any other status that is not a committed one, and every solver
+    # setting moved off the default. A supporting step that went well gets no line,
+    # so its "all is well" cannot be read as the status of the report.
+    status, supporting = [], []
     for r in records:
-        if has_status(r.output):
-            reason = f": {value(f'{r.step_id}.reason')}" if r.output.reason else ""
-            state = value(f"{r.step_id}.status")
+        if not has_status(r.output):
+            continue
+        decides = _decides(domain, r)
+        if not decides and r.output.status in domain.committed:
+            continue
+        reason = f": {value(f'{r.step_id}.reason')}" if r.output.reason else ""
+        state = value(f"{r.step_id}.status")
+        if decides:
             status.append(f"[solver status of step {r.step_id}: {state}{reason}]")
+        else:
+            supporting.append(f"[solver status of supporting step {r.step_id}: {state}{reason}]")
     chosen = [f"{k} = {value(k)}" for k in fields if ".args." in k]
-    lines = status or [f"[solver status: {domain.no_status}]"]
+    lines = (status or [f"[solver status: {domain.no_status}]"]) + supporting
     lines.append(narrative)
     if chosen:
         settings = "; ".join(chosen)
@@ -345,12 +355,28 @@ def render(domain: Domain, template: str, records: list[StepRecord]) -> Report:
         f"[{key} = {fields[key]} {domain.unit(key).strip()}".rstrip() + f", from {calls[key.split('.')[0]]}]"
         for key in dict.fromkeys(used)
     ]
-    return Report("\n".join(lines), tuple(used), tuple(records), narrative, "\n".join(provenance))
+    return Report(
+        "\n".join(lines),
+        tuple(used),
+        tuple(records),
+        narrative,
+        last_status(records, domain),
+        "\n".join(provenance),
+    )
 
 
-def last_status(records: list[StepRecord]) -> str:
-    """Status of the last step that reports one, or "none"."""
-    return next((r.output.status for r in reversed(records) if has_status(r.output)), "none")
+def _decides(domain: Domain | None, record: StepRecord) -> bool:
+    tool = domain.tool(record.tool) if domain is not None else None
+    return tool is None or tool.decides_status
+
+
+def last_status(records: list[StepRecord], domain: Domain | None = None) -> str:
+    """Status of the last step that reports one, or "none". With the domain, only
+    steps whose tool decides the report's status count."""
+    return next(
+        (r.output.status for r in reversed(records) if has_status(r.output) and _decides(domain, r)),
+        "none",
+    )
 
 
 def _check_summary(value: Any) -> None:
@@ -370,5 +396,5 @@ def run(domain: Domain, planner: Planner, sample: Any) -> Report:
     _check_summary(summary)
     summary = {**summary, "tools": sorted(t.name for t in domain.tools)}
     records = execute(domain, planner.plan(summary), sample)
-    template = planner.narrate(sorted(available_fields(records)), last_status(records))
+    template = planner.narrate(sorted(available_fields(records)), last_status(records, domain))
     return render(domain, template, records)

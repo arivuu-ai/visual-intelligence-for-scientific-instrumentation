@@ -160,7 +160,7 @@ def field_menu(available_fields: list[str], status: str) -> list[tuple[str, str,
                 offer(step, _DOUBTS[:1] + _COUNTS + _CHECKS + _DOUBTS[1:])
         elif leaf == "verdict":  # a check_calibration step
             offer(step, _CAL)
-        elif leaf == "segmentation_status":  # a segment_particles step
+        elif leaf == "n_split_blobs":  # a segment_particles step
             offer(step, _SEG)
     return menu
 

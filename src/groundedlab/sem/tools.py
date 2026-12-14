@@ -1,21 +1,21 @@
 """The solvers as the contract sees them.
 
-Every field of a tool output becomes a citable placeholder, so a ParticleSet
+Every citable field of a tool output becomes a placeholder, so a ParticleSet
 with hundreds of Particle records must not reach the contract. The
-segmentation tool returns a `Segmentation`: scalar diagnostics only, with the
-full particle set carried as a plain attribute that is not a dataclass field,
-so it is never flattened, cited or printed. `size_distribution` takes that
-step by reference and unwraps it.
+segmentation tool returns a `Segmentation`: scalar diagnostics, plus the full
+particle set in a field marked `cite: False`, which the core leaves out of
+everything a template or a model can see. `size_distribution` takes that step
+by reference and reads the set from it.
 
-Only `size_distribution` reports `status` and `reason`. Its status already
-folds in the calibration verdict and the segmentation status, and the contract
-takes the report's status from the last status-bearing step, so the other two
-tools state theirs under other names.
+All three outputs carry `status` and `reason`, but only `size_distribution`
+decides the report's status (`Tool.decides_status` in `domain.py`). The other
+two are supporting steps: the renderer states their status only when it is not
+"measured".
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 
 from . import solvers
 from .types import ParticleSet, SemImage, SizeDistribution
@@ -33,8 +33,8 @@ class Calibration:
     implied_pixel_size_nm: float
     mismatch_fraction: float
     verdict: str  # consistent | mismatch | unchecked
-    bar_status: str  # how well the bar itself was measured
-    note: str
+    status: str  # measured: bar found and consistent; abstain: mismatch, or a declared bar not found
+    reason: str
 
 
 @dataclass(frozen=True)
@@ -53,18 +53,27 @@ class Segmentation:
     smoothing_sigma_px: float
     field_height_px: int
     field_width_px: int
-    segmentation_status: str
-    segmentation_note: str
+    status: str
+    reason: str
+    particle_set: ParticleSet = field(metadata={"cite": False}, repr=False)
 
-    @property
-    def particle_set(self) -> ParticleSet:
-        return self.__dict__["_particle_set"]
+
+def _shared(cls: type, solved: object) -> dict:
+    """The scalar fields a contract-facing type takes over unchanged."""
+    own = ("status", "reason", "particle_set")
+    return {f.name: getattr(solved, f.name) for f in fields(cls) if f.name not in own and hasattr(solved, f.name)}
 
 
 def check_calibration(image: SemImage) -> Calibration:
     cal = solvers.check_calibration(image)
-    shared = {f.name: getattr(cal, f.name) for f in fields(Calibration) if hasattr(cal, f.name)}
-    return Calibration(**shared, bar_status=cal.status, note=cal.reason)
+    shared = _shared(Calibration, cal)
+    if cal.verdict == "consistent" and cal.status == "measured":
+        status = "measured"
+    elif cal.verdict == "mismatch" or (cal.status == "abstain" and image.scale_bar_nm):
+        status = "abstain"
+    else:  # nothing declared to compare with, or more than one bar-like object
+        status = "ambiguous"
+    return Calibration(**shared, status=status, reason=cal.reason)
 
 
 def segment_particles(
@@ -74,15 +83,14 @@ def segment_particles(
     split_neck_ratio: float = 0.9,
 ) -> Segmentation:
     ps = solvers.segment_particles(image, threshold_offset, min_diameter_px, split_neck_ratio)
-    shared = {f.name: getattr(ps, f.name) for f in fields(Segmentation) if hasattr(ps, f.name)}
-    out = Segmentation(
+    shared = _shared(Segmentation, ps)
+    return Segmentation(
         **shared,
         n_touching_border=sum(p.touches_border for p in ps.particles),
-        segmentation_status=ps.status,
-        segmentation_note=ps.reason,
+        status=ps.status,
+        reason=ps.reason,
+        particle_set=ps,
     )
-    object.__setattr__(out, "_particle_set", ps)  # by reference only; see the module docstring
-    return out
 
 
 def size_distribution(
