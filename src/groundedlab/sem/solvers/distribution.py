@@ -150,11 +150,11 @@ def size_distribution(
     if near > ABSTAIN_NEAR_RESOLUTION_FRACTION:
         stop.append(f"{near:.0%} of particles are under {resolution_limit_px:g} px across")
     elif near > MAX_NEAR_RESOLUTION_FRACTION:
-        warn.append(f"{near:.0%} of particles are under {resolution_limit_px:g} px across; the fine tail is unreliable")
+        warn.append(f"{near:.0%} of particles are under {resolution_limit_px:g} px across, so the fine tail is unreliable")
     if len(used) < min_particles:
         warn.append(f"only {len(used)} whole particles (fewer than {min_particles})")
     if diag["border_excluded_fraction"] > MAX_BORDER_FRACTION or bias > MAX_BORDER_BIAS:
-        warn.append(f"{diag['border_excluded_fraction']:.0%} of particles are cut by the frame; correcting for "
+        warn.append(f"{diag['border_excluded_fraction']:.0%} of particles are cut by the frame, and correcting for "
                     f"that moves the median by {bias:.1%}")  # fmt: skip
     if diag["split_fraction"] > MAX_SPLIT_FRACTION:
         warn.append(f"{diag['split_fraction']:.0%} of particles were cut out of touching groups")
