@@ -89,6 +89,8 @@ class ParticleSet:
     n_blobs: int  # connected regions before splitting
     n_split_blobs: int  # of those, how many the watershed cut into two or more
     n_small_removed: int  # regions below min_diameter_px, dropped
+    n_unresolved_features: int  # bright spots that stand out of the noise but never reach the threshold
+    saturated_fraction: float  # share of field pixels at the top grey level
     field_height_px: int  # analysed area, info strip excluded
     field_width_px: int
     threshold_offset: float  # arguments, echoed so the run can be repeated
@@ -133,7 +135,8 @@ class SizeDistribution:
     border_excluded_fraction: float
     split_fraction: float  # particles used that came out of a split blob
     low_solidity_fraction: float  # particles used that still look merged
-    near_resolution_fraction: float  # particles found that are below resolution_limit_px
+    near_resolution_fraction: float  # features below resolution_limit_px, dropped ones and unresolved spots included
+    shape_outlier_fraction: float  # particles used whose circularity is under half the median: debris or merged
     median_circularity: float
     threshold_sensitivity_median_fraction: float  # spread of the median over threshold +- delta
     threshold_sensitivity_count_fraction: float  # spread of the count over the same

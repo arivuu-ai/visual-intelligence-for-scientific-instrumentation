@@ -302,10 +302,10 @@ def make_case(
         r0, r1, c0, c1, cov, rho, along = box
         value = base + contrast * rng.normal(1.0, 0.05) * (1.0 + rim * rho**4) * (1.0 + shade * along)
         img[r0:r1, c0:c1] = img[r0:r1, c0:c1] * (1 - cov) + cov * value
-        solid = cov > 0.5
+        seen = cov > 0
         edge = (
-            (r0 == 0 and solid[0].any()) or (r1 == h and solid[-1].any())
-            or (c0 == 0 and solid[:, 0].any()) or (c1 == w and solid[:, -1].any())
+            (r0 == 0 and seen[0].any()) or (r1 == h and seen[-1].any())
+            or (c0 == 0 and seen[:, 0].any()) or (c1 == w and seen[:, -1].any())
         )  # fmt: skip
         particles.append(TrueParticle(**{**p.__dict__, "touches_border": bool(edge)}))
 

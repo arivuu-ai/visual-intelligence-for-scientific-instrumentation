@@ -18,6 +18,9 @@ MIN_CONTRAST_TO_NOISE = 5.0  # below this the mask is mostly noise
 GOOD_CONTRAST_TO_NOISE = 10.0  # below this, smooth harder before thresholding
 THRESHOLD_GRID = np.arange(0.35, 0.651, 0.05)
 MAX_FOREGROUND = 0.6
+MAX_SATURATED = 0.005  # share of pixels sitting at the top grey level
+MIN_NECK_DEPTH_PX = 1.0  # a neck shallower than this is pixel ripple along a fibre or an edge, not a contact
+FAINT_LEVEL = 0.25  # contrast fraction above which an unsegmented bright spot counts as a feature
 
 
 def analysis_field(image: SemImage) -> tuple[np.ndarray, float, float]:
@@ -144,8 +147,12 @@ def _split_touching(mask: np.ndarray, neck_ratio: float) -> tuple[np.ndarray, np
         return i
 
     while saddle:
-        (i, j), d = max(saddle.items(), key=lambda kv: kv[1] / min(peak[kv[0][0]], peak[kv[0][1]]))
-        if d < neck_ratio * min(peak[i], peak[j]):
+        def keep_apart(kv) -> float:  # negative when the two sides should be merged
+            low = min(peak[kv[0][0]], peak[kv[0][1]])
+            return min(neck_ratio * low, low - MIN_NECK_DEPTH_PX) - kv[1]
+
+        (i, j), d = min(saddle.items(), key=keep_apart)
+        if keep_apart(((i, j), d)) > 0:
             break
         parent[j] = i
         peak[i] = max(peak[i], peak[j])
@@ -163,7 +170,8 @@ def _split_touching(mask: np.ndarray, neck_ratio: float) -> tuple[np.ndarray, np
 def _fail(shape, args, reason: str, **diag) -> ParticleSet:
     base = dict(
         threshold_contrast_fraction=0.0, threshold_grey_level=0.0, foreground_fraction=0.0, contrast_to_noise=0.0,
-        smoothing_sigma_px=0.0, n_blobs=0, n_split_blobs=0, n_small_removed=0,
+        smoothing_sigma_px=0.0, n_blobs=0, n_split_blobs=0, n_small_removed=0, n_unresolved_features=0,
+        saturated_fraction=0.0,
     )  # fmt: skip
     return ParticleSet((), **(base | diag), field_height_px=shape[0], field_width_px=shape[1], **args,
                        status=ABSTAIN, reason=reason)  # fmt: skip
@@ -173,7 +181,7 @@ def segment_particles(
     image: SemImage,
     threshold_offset: float = 0.0,
     min_diameter_px: float = 4.0,
-    split_neck_ratio: float = 0.75,
+    split_neck_ratio: float = 0.9,
 ) -> ParticleSet:
     """Find bright particles and measure each one in pixels.
 
@@ -183,7 +191,7 @@ def segment_particles(
     min_diameter_px: regions with a smaller equivalent diameter are dropped as
         noise. Safe range 3 to 20.
     split_neck_ratio: a blob is cut where its neck is narrower than this times
-        the inscribed diameter of the smaller side. Safe range 0.6 to 0.9;
+        the inscribed diameter of the smaller side. Safe range 0.7 to 0.95;
         higher cuts more.
     """
     args = dict(threshold_offset=float(threshold_offset), min_diameter_px=float(min_diameter_px),
@@ -200,7 +208,8 @@ def segment_particles(
         cnr = float(np.median(contrast) / max(noise, 1e-9))
         if cnr >= GOOD_CONTRAST_TO_NOISE:
             break
-    diag = dict(contrast_to_noise=cnr, smoothing_sigma_px=sigma)
+    raw = image.pixels[:h]
+    diag = dict(contrast_to_noise=cnr, smoothing_sigma_px=sigma, saturated_fraction=float(np.mean(raw == raw.max())))
     if cnr < MIN_CONTRAST_TO_NOISE:
         return _fail((h, w), args, f"contrast is only {cnr:.1f} times the substrate noise", **diag)
 
@@ -220,6 +229,13 @@ def segment_particles(
     )
     if not mask.any():
         return _fail((h, w), args, "no region is larger than min_diameter_px", **diag)
+
+    # bright spots that never reach the threshold: particles too small or faint to size
+    faint, n_faint = ndimage.label(n > max(FAINT_LEVEL, 4.0 / cnr))
+    seen = np.unique(faint[ndimage.binary_dilation(mask, iterations=2) | small[first]])
+    spot_px = np.bincount(faint.ravel(), minlength=n_faint + 1)
+    spot_px[seen] = 0
+    diag["n_unresolved_features"] = int(np.sum(spot_px[1:] >= 3))
 
     labels, blobs = _split_touching(mask, split_neck_ratio)
     particles, pieces = [], {}
@@ -248,6 +264,8 @@ def segment_particles(
     status, reason = MEASURED, ""
     if diag["foreground_fraction"] > MAX_FOREGROUND:
         status, reason = AMBIGUOUS, "more than half the field is foreground; substrate and particles may be swapped"
+    elif diag["saturated_fraction"] > MAX_SATURATED:
+        status, reason = AMBIGUOUS, f"{diag['saturated_fraction']:.1%} of pixels are clipped at the top grey level"
     elif cnr < GOOD_CONTRAST_TO_NOISE:
         status, reason = AMBIGUOUS, f"contrast is only {cnr:.1f} times the substrate noise after smoothing"
     return ParticleSet(out, **diag, field_height_px=h, field_width_px=w, **args, status=status, reason=reason)

@@ -21,6 +21,7 @@ MAX_SPLIT_FRACTION = 0.25
 MAX_LOW_SOLIDITY_FRACTION = 0.1
 MAX_NEAR_RESOLUTION_FRACTION = 0.1
 LOW_SOLIDITY = 0.85
+MAX_SHAPE_OUTLIER_FRACTION = 0.01
 # limits beyond which no result is trusted at all
 ABSTAIN_MEDIAN_SENSITIVITY = 0.2
 ABSTAIN_COUNT_SENSITIVITY = 0.4
@@ -82,16 +83,18 @@ def size_distribution(
     px_nm = float(image.pixel_size_nm)
     inner, used, d, w = _select(ps, min_diameter_px)
     n_border = ps.n_particles - len(inner)
+    lost = ps.n_small_removed + ps.n_unresolved_features
+    circ = float(np.median([p.circularity for p in used])) if used else 0.0
     diag = dict(
         n_used=len(used), n_excluded_border=n_border, n_excluded_small=len(inner) - len(used), pixel_size_nm=px_nm,
         border_excluded_fraction=n_border / max(ps.n_particles, 1),
         split_fraction=float(np.mean([p.from_split_blob for p in used])) if used else 0.0,
         low_solidity_fraction=float(np.mean([p.solidity < LOW_SOLIDITY for p in used])) if used else 0.0,
         near_resolution_fraction=(
-            (sum(p.equivalent_diameter_px < resolution_limit_px for p in inner) + ps.n_small_removed)
-            / max(len(inner) + ps.n_small_removed, 1)
+            (sum(p.equivalent_diameter_px < resolution_limit_px for p in inner) + lost) / max(len(inner) + lost, 1)
         ),
-        median_circularity=float(np.median([p.circularity for p in used])) if used else 0.0,
+        median_circularity=circ,
+        shape_outlier_fraction=float(np.mean([p.circularity < 0.5 * circ for p in used])) if used else 0.0,
         contrast_to_noise=float(ps.contrast_to_noise),
         calibration_verdict=cal.verdict, calibration_mismatch_fraction=float(cal.mismatch_fraction),
     )  # fmt: skip
@@ -157,6 +160,9 @@ def size_distribution(
         warn.append(f"{diag['split_fraction']:.0%} of particles were cut out of touching groups")
     if diag["low_solidity_fraction"] > MAX_LOW_SOLIDITY_FRACTION:
         warn.append(f"{diag['low_solidity_fraction']:.0%} of particles have a concave outline and may be merged")
+    if diag["shape_outlier_fraction"] > MAX_SHAPE_OUTLIER_FRACTION:
+        warn.append(f"{diag['shape_outlier_fraction']:.0%} of particles are far less round than the rest "
+                    "(debris or merged groups)")  # fmt: skip
     if ps.status == AMBIGUOUS:
         warn.append(ps.reason)
     if stop:  # an abstention carries no sizes a report could print

@@ -89,7 +89,7 @@ def _particle(d, box, border=False):
 def test_border_correction_weights_large_particles_up():
     ps = ParticleSet(
         (_particle(10, 10), _particle(60, 60), _particle(30, 30, border=True)),
-        0.5, 100.0, 0.2, 20.0, 1.0, 3, 0, 0, 100, 100, 0.0, 4.0, 0.75, "measured",
+        0.5, 100.0, 0.2, 20.0, 1.0, 3, 0, 0, 0, 0.0, 100, 100, 0.0, 4.0, 0.9, "measured",
     )  # fmt: skip
     inner, used, d, w = _select(ps, 6.0)
     assert len(inner) == len(used) == 2
