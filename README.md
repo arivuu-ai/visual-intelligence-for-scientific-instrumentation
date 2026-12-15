@@ -18,11 +18,11 @@ effect of the contract can be measured rather than assumed.
 
 - **Rule baselines on synthetic data.** Both instruments have a rule-based planner
   that runs through the contract without a model, on generated data with known
-  ground truth. These are the only results so far.
+  ground truth. These, and the real-data check below, are the only results so far.
 - **No model comparison has been run.** The code for the three model systems exists
   (`src/groundedlab/core/vlm.py`), but the bare / tools / contract comparison has not
-  been run. An earlier smoke run on three XRD patterns is void: the model could see
-  the answer, a leak that has since been fixed. Its numbers should not be quoted.
+  been run. An earlier smoke run on three XRD patterns is void because of an answer
+  leak, since fixed. Its numbers should not be quoted.
 - **The guarantee is narrow.** In a contract report every number was printed by the
   renderer from a recorded solver call. That says where a number came from, not that
   it is right: the solver can be wrong, and the prose can still mislead in words (see
