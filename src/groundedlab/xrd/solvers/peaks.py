@@ -9,6 +9,7 @@ from ..types import CU_KA1, CU_KA2, Pattern, Peak, PeakList
 from .bragg import d_from_two_theta
 
 KA2_RATIO = 0.5  # K-alpha2 / K-alpha1 intensity
+MIN_NOISE_CORRELATION = 0.25  # lag-1 noise correlation below this is treated as none
 MAX_WIDTH_RATIO = 3.0  # a feature this many times broader than the typical line is background
 
 
@@ -26,16 +27,58 @@ def estimate_noise(intensity: np.ndarray) -> float:
     return max(1.4826 * mad / np.sqrt(2.0), 1e-12)
 
 
-def local_noise(intensity: np.ndarray, window: int) -> np.ndarray:
+def _scale(d: np.ndarray) -> float:
+    """Robust sigma of `d`: MAD, refined by the spread of the values within 2.5
+    sigma. On integer counts the MAD alone takes only a few discrete values."""
+    d = d - np.median(d)
+    s = 1.4826 * float(np.median(np.abs(d)))
+    core = d[np.abs(d) <= 2.5 * s]
+    return float(core.std()) / 0.9546 if len(core) > 8 and s > 0 else s
+
+
+def _second_difference_variance(rho: float, lag: int) -> float:
+    """Variance of y[i-lag] - 2 y[i] + y[i+lag] for unit noise of lag-1 correlation rho."""
+    r1, r2 = rho ** (lag * lag), rho ** (4 * lag * lag)
+    return 6.0 - 8.0 * r1 + 2.0 * r2
+
+
+def noise_correlation(intensity: np.ndarray) -> float:
+    """Correlation between the noise of neighbouring points, 0 for independent counts.
+
+    Smoothing (in acquisition software, by a rate meter, or by resampling)
+    leaves neighbouring points correlated. First differences then understate
+    the noise, and a filter over several points does not average it down as
+    fast as independent noise. For noise smoothed by a Gaussian the
+    autocorrelation at lag k is rho**(k*k); rho follows from the ratio of the
+    variances of second differences taken at spacings of two points and one.
+    Second differences are used because they remove background and line
+    flanks, which would otherwise pass for correlated noise in a quiet pattern.
+    Estimates below MIN_NOISE_CORRELATION cannot be told from independent
+    noise and are reported as 0."""
+    y = np.asarray(intensity, dtype=float)
+    v1 = _scale(y[2:] - 2.0 * y[1:-1] + y[:-2]) ** 2
+    v2 = _scale(y[4:] - 2.0 * y[2:-2] + y[:-4]) ** 2
+    if v1 <= 0.0 or v2 <= v1:
+        return 0.0
+    grid = np.linspace(0.0, 0.95, 96)
+    model = np.array(
+        [_second_difference_variance(r, 2) / _second_difference_variance(r, 1) for r in grid]
+    )
+    rho = float(np.interp(v2 / v1, model, grid))
+    return rho if rho >= MIN_NOISE_CORRELATION else 0.0
+
+
+def local_noise(intensity: np.ndarray, window: int, correlation: float = 0.0) -> np.ndarray:
     """Noise sigma at each point: the global estimate, raised wherever a running
     median of first differences says the noise is higher. Counting noise grows
     with intensity, so one global sigma is too small on a high background and
     reports its ripples as peaks. The running estimate scatters too much to be
-    trusted downwards."""
+    trusted downwards. First differences of noise with lag-1 `correlation` rho
+    have variance 2 s^2 (1 - rho), so the estimate is scaled up to match."""
     d = np.abs(np.diff(intensity))
     d = np.append(d, d[-1])
     local = 1.4826 * ndimage.median_filter(d, size=window | 1, mode="reflect") / np.sqrt(2.0)
-    return np.maximum(local, estimate_noise(intensity))
+    return np.maximum(local, estimate_noise(intensity)) / np.sqrt(1.0 - correlation)
 
 
 def ka2_position(two_theta: np.ndarray | float, to_ka1: bool = False) -> np.ndarray:
@@ -74,12 +117,18 @@ def _centre(tt: np.ndarray, y: np.ndarray, i: int, half: int) -> float:
 
 
 def _weak_lines(
-    tt: np.ndarray, net: np.ndarray, sigma: np.ndarray, fwhm_samples: float, min_snr: float
+    tt: np.ndarray,
+    net: np.ndarray,
+    sigma: np.ndarray,
+    fwhm_samples: float,
+    min_snr: float,
+    correlation: float = 0.0,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Lines too weak to stand out point by point, found with a zero-mean
     (Ricker) filter of the typical line width. The filter ignores offset and
     slope, so its output on line-free data is noise of known sigma whatever the
-    background does. Returns centre, fitted height and significance."""
+    background does; `correlation` is the lag-1 correlation of the noise, which
+    raises it. Returns centre, fitted height and significance."""
     line = fwhm_samples / 2.3548
     scale = 2.0 * line  # best signal-to-noise for a Gaussian line of this width
     x = np.arange(-int(4 * scale) - 1, int(4 * scale) + 2)
@@ -88,7 +137,10 @@ def _weak_lines(
     gain = float(kernel @ np.exp(-0.5 * (x / line) ** 2))
     height = np.convolve(net, kernel, mode="same") / gain
     height[: len(x)] = height[-len(x) :] = 0.0
-    sigma = sigma * float(np.sqrt(kernel @ kernel)) / gain
+    # Filter-output noise: k.R.k with R the noise autocorrelation (identity if independent).
+    lags = (x[:, None] - x[None, :]).astype(float)
+    power = kernel @ (correlation ** (lags * lags)) @ kernel if correlation > 0.0 else kernel @ kernel
+    sigma = sigma * float(np.sqrt(power)) / gain
     idx, _ = signal.find_peaks(height, height=min_snr * sigma, distance=max(1, int(fwhm_samples)))
     half = max(1, int(round(0.35 * fwhm_samples)))
     centres = np.array([_centre(tt, height, int(i), half) for i in idx])
@@ -96,7 +148,12 @@ def _weak_lines(
 
 
 def _detect(
-    pattern: Pattern, net: np.ndarray, sigma: np.ndarray, min_snr: float, min_separation_deg: float
+    pattern: Pattern,
+    net: np.ndarray,
+    sigma: np.ndarray,
+    min_snr: float,
+    min_separation_deg: float,
+    correlation: float = 0.0,
 ) -> list[Peak]:
     tt = pattern.two_theta
     step = float(np.median(np.diff(tt)))
@@ -124,7 +181,7 @@ def _detect(
     fwhm = float(np.median(widths)) * step if len(idx) else max(0.1, 3.0 * step)
     strong = np.array([f[0] for f in found])
     clear = max(min_separation_deg, 1.5 * fwhm)
-    for centre, height, snr in zip(*_weak_lines(tt, net, sigma, fwhm / step, min_snr)):
+    for centre, height, snr in zip(*_weak_lines(tt, net, sigma, fwhm / step, min_snr, correlation)):
         if not len(strong) or np.min(np.abs(strong - centre)) > clear:
             found.append((float(centre), float(height), fwhm, float(snr)))  # width assumed
 
@@ -168,18 +225,19 @@ def find_peaks(
     """
     tt, y = pattern.two_theta, pattern.intensity
     window = max(5, int(round(baseline_window_deg / float(np.median(np.diff(tt))))))
-    sigma = local_noise(y, window)
+    rho = noise_correlation(y)
+    sigma = local_noise(y, window, rho)
     # The minimum of `window` noisy points sits about this far below the true baseline.
     spread = np.sqrt(2.0 * np.log(window))
     dip = spread - (np.log(np.log(window)) + np.log(4.0 * np.pi)) / (2.0 * spread)
     net = y - estimate_baseline(tt, y, baseline_window_deg) - dip * sigma
 
-    peaks = _detect(pattern, net, sigma, min_snr, min_separation_deg)
+    peaks = _detect(pattern, net, sigma, min_snr, min_separation_deg, rho)
     stripped = _has_ka2(peaks, min_snr) if ka2 is None else ka2
     if stripped:
         # Stripping adds the subtracted noise back in quadrature, as a geometric series.
         grown = sigma / np.sqrt(1.0 - KA2_RATIO**2)
-        peaks = _detect(pattern, strip_ka2(tt, net), grown, min_snr, min_separation_deg)
+        peaks = _detect(pattern, strip_ka2(tt, net), grown, min_snr, min_separation_deg, rho)
         # Stripping is good to a few percent of the line; drop what it leaves behind.
         peaks = [
             q
@@ -191,7 +249,7 @@ def find_peaks(
         ]
     return PeakList(
         peaks=tuple(peaks),
-        noise_sigma=estimate_noise(y),
+        noise_sigma=estimate_noise(y) / float(np.sqrt(1.0 - rho)),
         wavelength=pattern.wavelength,
         two_theta_range=(float(tt[0]), float(tt[-1])),
         ka2_stripped=bool(stripped),

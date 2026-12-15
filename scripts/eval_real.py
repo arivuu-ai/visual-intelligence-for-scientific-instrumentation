@@ -214,7 +214,7 @@ def main() -> int:
     )
     if args.json:
         args.json.parent.mkdir(parents=True, exist_ok=True)
-        args.json.write_text(json.dumps(rows, indent=1) + "\n", encoding="utf-8")
+        args.json.write_text(json.dumps(rows, indent=1, default=lambda o: o.item()) + "\n", encoding="utf-8")
     return 0
 
 
