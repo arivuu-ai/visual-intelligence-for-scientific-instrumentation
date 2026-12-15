@@ -13,6 +13,23 @@ from dataclasses import dataclass
 import numpy as np
 
 # element: (a1, b1, a2, b2, a3, b3, a4, b4, c); f(0) = sum(a) + c = Z.
+#
+# Source: International Tables for Crystallography Vol. C (1992), Table 6.1.1.4
+# (a reprint of Int. Tables Vol. IV (1974) Table 2.2B, Cromer & Waber), the
+# four-Gaussian-plus-constant fit, stated valid for 0 < sin(theta)/lambda < 2.0.
+# These are the NEUTRAL-atom rows, used for every prototype including the ionic
+# ones (NaCl, KCl, CsCl, CsI, CaF2, SrTiO3): no Na1+/Cl1-/O2- factors. Neutral
+# and ionic factors differ only at low angle, so the first lines of those
+# compounds carry that approximation.
+#
+# Checked 2026-12-15: all 135 numbers equal, digit for digit, the same table as
+# transcribed in three independently maintained packages that also agree with
+# each other (cctbx eltbx/xray_scattering/it1992.cpp, GSAS-II atmdata.py XrayFF,
+# Dans_Diffraction "Dans Element Properties.txt"); no value needed changing.
+# sum(a) + c is within 0.05 of Z for every element (worst: W, 73.952) and f(s)
+# falls monotonically on 0..2. Not checked against the printed volume. The
+# reference copy and the test that pins it: tests/xrd/fixtures/
+# cromer_mann_itc_c_6114.json, tests/xrd/test_form_factors.py.
 CROMER_MANN = {
     "O": (3.0485, 13.2771, 2.2868, 5.7011, 1.5463, 0.3239, 0.867, 32.9089, 0.2508),
     "F": (3.5392, 10.2825, 2.6412, 4.2944, 1.517, 0.2615, 1.0243, 26.1476, 0.2776),
