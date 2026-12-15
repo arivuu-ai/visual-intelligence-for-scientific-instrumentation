@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import ast
 import json
+import math
 import os
 import zipfile
 from dataclasses import dataclass
@@ -66,6 +67,7 @@ class Reference:
     file: str = ""  # the authors' table, relative to data/raw/
     min_feret_d50_nm: float = 0.0  # authors' own per-particle measurements, where given
     max_feret_d50_nm: float = 0.0
+    polygon_ecd_d50_nm: float = 0.0  # nPSize: d50 from the bare polygon area, before the Pick's-theorem pixel count
 
 
 @dataclass(frozen=True)
@@ -122,11 +124,17 @@ def _literal(value):
 def annotated_particles(annotations: dict, image_name: str) -> list[dict]:
     """Per-particle reference for one image of the nPSize annotation file.
 
-    Each entry: `ecd_nm`, the equivalent circular diameter of the annotated
-    outline (polygon area through the contour vertices, which sit on the
-    boundary pixels at about half the particle-substrate contrast), and the
-    authors' own `min_feret_nm` and `max_feret_nm`. `contour` is (rows, cols)
-    in pixels.
+    The contour vertices are integer pixel centres of the region's outermost
+    pixels (their grey level is about half way between substrate and
+    particle). A polygon through pixel centres encloses less than the region:
+    by Pick's theorem the region holds A + B/2 + 1 pixels, A the polygon area
+    and B the lattice points on its boundary. Each entry:
+
+      ecd_nm          equivalent circular diameter of that pixel count, the
+                      quantity segment_particles measures
+      polygon_ecd_nm  the same from the bare polygon area (about 1 px less)
+      min_feret_nm, max_feret_nm   the authors' own measurements
+      contour         (rows, cols) in pixels
     """
     for lab in annotations.values():
         for key, scope in lab.items():
@@ -144,8 +152,13 @@ def annotated_particles(annotations: dict, image_name: str) -> list[dict]:
                         raise ValueError(f"{image_name}: contour unit {a.get('unit')!r}")
                     x, y = np.asarray(a["x"], float), np.asarray(a["y"], float)
                     area_px = 0.5 * abs(float(np.dot(x, np.roll(y, 1)) - np.dot(y, np.roll(x, 1))))
+                    step = np.abs(np.diff(np.concatenate((x, x[:1])))), np.abs(np.diff(np.concatenate((y, y[:1]))))
+                    lattice = int(sum(math.gcd(int(a), int(b)) for a, b in zip(*step)))
+                    pixels = area_px + lattice / 2.0 + 1.0
+                    to_nm = lambda a: 2.0 * float(np.sqrt(a / np.pi)) * float(im["pixel_size"])  # noqa: E731
                     out.append({
-                        "ecd_nm": 2.0 * float(np.sqrt(area_px / np.pi)) * float(im["pixel_size"]),
+                        "ecd_nm": to_nm(pixels),
+                        "polygon_ecd_nm": to_nm(area_px),
                         "min_feret_nm": float(m["minimum_feret_diameter"]["value"]),
                         "max_feret_nm": float(m["maximum_feret_diameter"]["value"]),
                         "contour": (y, x),
