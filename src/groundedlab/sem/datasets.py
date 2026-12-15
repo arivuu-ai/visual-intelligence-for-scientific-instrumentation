@@ -6,6 +6,8 @@ length of the drawn scale bar if the image has one, and the reference size
 statistics with what they measure. The images are fetched into `data/raw/sem/`
 by `scripts/fetch_sem_data.py` and are not committed. See `data/README_sem.md`.
 
+The .h5 images of the nPSize source need h5py.
+
     from groundedlab.sem.datasets import load_real_cases
     for case, image in load_real_cases():      # RealSemCase, SemImage
         ...
@@ -17,10 +19,14 @@ circular diameter of whole particles in one field); `Reference.quantity` and
 
 from __future__ import annotations
 
+import ast
 import json
 import os
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
+
+import numpy as np
 
 from .io import load_micrograph
 from .types import SemImage
@@ -58,6 +64,8 @@ class Reference:
     d90_ecd_nm: float = 0.0
     comparable_to_ecd: bool = True
     file: str = ""  # the authors' table, relative to data/raw/
+    min_feret_d50_nm: float = 0.0  # authors' own per-particle measurements, where given
+    max_feret_d50_nm: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -84,14 +92,73 @@ def load_manifest(data_dir: str | Path | None = None) -> tuple[dict, list[RealSe
     return doc["sources"], cases
 
 
+def read_h5_image(path: Path) -> np.ndarray:
+    """The one 2-D dataset of an nPSize .h5 file (needs h5py)."""
+    import h5py
+
+    with h5py.File(path, "r") as f:
+        arrays = [f[k] for k in f.keys() if isinstance(f[k], h5py.Dataset) and f[k].ndim == 2]
+        if len(arrays) != 1:
+            raise ValueError(f"{path}: expected one 2-D dataset, found {len(arrays)}")
+        return np.asarray(arrays[0][()])
+
+
 def load_case(case: RealSemCase, data_dir: str | Path | None = None) -> SemImage:
     """The micrograph as the instrument saved it, with the manifest's metadata."""
     root = Path(data_dir) if data_dir else default_data_dir()
     path = root / "raw" / case.file
     if not path.exists():
         raise FileNotFoundError(f"{path} is missing; run scripts/fetch_sem_data.py")
+    if path.suffix == ".h5":
+        return SemImage(read_h5_image(path), case.pixel_size_nm, case.scale_bar_nm, name=case.id)
     image = load_micrograph(path, case.pixel_size_nm, case.scale_bar_nm)
     return SemImage(image.pixels, image.pixel_size_nm, image.scale_bar_nm, image.info_strip_rows, name=case.id)
+
+
+def _literal(value):
+    return ast.literal_eval(value) if isinstance(value, str) else value
+
+
+def annotated_particles(annotations: dict, image_name: str) -> list[dict]:
+    """Per-particle reference for one image of the nPSize annotation file.
+
+    Each entry: `ecd_nm`, the equivalent circular diameter of the annotated
+    outline (polygon area through the contour vertices, which sit on the
+    boundary pixels at about half the particle-substrate contrast), and the
+    authors' own `min_feret_nm` and `max_feret_nm`. `contour` is (rows, cols)
+    in pixels.
+    """
+    for lab in annotations.values():
+        for key, scope in lab.items():
+            if not key.startswith("microscope_"):
+                continue
+            for im in scope["data"].values():
+                if im["name"] != image_name:
+                    continue
+                out = []
+                for pk, p in im["particles"].items():
+                    if pk == "total":
+                        continue
+                    a, m = _literal(p["annotation"]), _literal(p["measurements"])
+                    if a.get("unit") != "pixel":
+                        raise ValueError(f"{image_name}: contour unit {a.get('unit')!r}")
+                    x, y = np.asarray(a["x"], float), np.asarray(a["y"], float)
+                    area_px = 0.5 * abs(float(np.dot(x, np.roll(y, 1)) - np.dot(y, np.roll(x, 1))))
+                    out.append({
+                        "ecd_nm": 2.0 * float(np.sqrt(area_px / np.pi)) * float(im["pixel_size"]),
+                        "min_feret_nm": float(m["minimum_feret_diameter"]["value"]),
+                        "max_feret_nm": float(m["maximum_feret_diameter"]["value"]),
+                        "contour": (y, x),
+                    })  # fmt: skip
+                return out
+    raise KeyError(f"{image_name} is not in the annotation file")
+
+
+def load_annotations(data_dir: str | Path | None = None, rel: str = "sem/npsize/annotations.zip") -> dict:
+    """The nPSize annotation file, read from its zip without unpacking it to disk."""
+    root = Path(data_dir) if data_dir else default_data_dir()
+    with zipfile.ZipFile(root / "raw" / rel) as zf:
+        return json.loads(zf.read("annotations.json"))
 
 
 def load_real_cases(
