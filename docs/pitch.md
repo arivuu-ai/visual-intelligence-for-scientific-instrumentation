@@ -35,6 +35,6 @@ do not have on these tasks, and that is worth saying.
 where each number in a report came from, not that the number is correct: a solver can
 be wrong, and the prose can mislead in words while every number is traceable. It is
 not a state-of-the-art diffraction or microscopy tool; the indexer handles cubic cells
-only and the particle segmenter is threshold-based. Under the contract the model's vision is
-not used to measure anything, by design; only the image-only arm measures by eye. And until the comparison has been run it is a
-harness, not a finding.
+only and the particle segmenter is threshold-based. Under the contract the model's
+vision is not used to measure anything, by design; only the image-only arm measures
+by eye. And until the comparison has been run it is a harness, not a finding.
