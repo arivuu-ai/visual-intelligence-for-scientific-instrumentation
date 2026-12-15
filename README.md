@@ -43,7 +43,17 @@ To be updated as runs are added.
   second phase). On three of the five misses the specimen's own cell differs from the
   literature reference: faujasite indexes cleanly at F 24.935 Å against a reference
   of 24.74 Å, a misfit no zero shift absorbs (`python scripts/eval_real.py`).
-- **SEM**: no real micrograph has been run.
+- **SEM**: 31 real SEM micrographs from Zenodo (`data/README_sem.md`): 25 of silica
+  spheres from the nPSize project (CC0), with the authors' per-particle outlines as
+  reference, and 6 of agglomerated titania rods from BAM (CC-BY 4.0). With the solvers
+  as first written, all 31 abstained: the info strip of real Zeiss files was not
+  found. After fixing the ways the generator differed (scan lines below a framed
+  strip, bar length measured between tick centres, chains of touching spheres), 14 of
+  25 silica images give a measured median, all within 2 % of the outlines' median
+  equivalent circular diameter; the other 11 are ambiguous, mostly through threshold
+  sensitivity in busy fields, and one of those is outside tolerance. Nothing is
+  confidently wrong on dev or the held-out third. The titania images all abstain,
+  the right outcome with no visible substrate (`python scripts/eval_sem_real.py`).
 
 ## The contract
 
@@ -391,6 +401,6 @@ core. A domain provides:
 - Ionic form factors, per-site thermal factors, absorption, non-Gaussian line shapes
 - Non-cubic indexing and phase identification against a reference database
 - A model run on the harder tiers (only the offline pipeline has been run on them)
-- SEM: no real micrograph and no model run; dark-on-bright contrast, coverage above
+- SEM: real data is one silica sample set from one microscope, and no model run; dark-on-bright contrast, coverage above
   about half the field and round debris are not handled (dark-on-bright contrast and
   high coverage abstain or are flagged; debris is counted as particles)
