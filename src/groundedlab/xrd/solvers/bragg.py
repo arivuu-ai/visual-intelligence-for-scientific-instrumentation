@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from functools import lru_cache
 
 import numpy as np
@@ -215,6 +216,37 @@ def _evidence(c: IndexCandidate, n_weak: int = 0, stray_cost: float = 0.0) -> fl
     )
 
 
+def _rests_on_minor_peaks(
+    best: IndexCandidate,
+    rivals: list[IndexCandidate],
+    minor: set[float],
+    n_weak: int,
+    coverage: float,
+) -> tuple[float, ...]:
+    """Minor peaks without which `best` would not beat some rival, or ().
+
+    A trace phase adds weak peaks at positions unrelated to the cell, and a
+    larger or less centred cell has free lines to catch them. For each rival,
+    the minor peaks that only `best` indexes are set aside as if they were such
+    strays: `best` then has those lines unobserved, and the rival no longer has
+    them left over but pays for the coincidence, the chance that a stray falls
+    within tolerance of one of the lines `best` would have free (`coverage` is
+    that chance per free line). If `best` does not keep its lead, the lead
+    depends on what those weak peaks are, which positions alone cannot say."""
+    for c in rivals:
+        only = tuple(t for t in c.unindexed if t in minor)
+        if not only:
+            continue
+        k = len(only)
+        without = replace(best, n_observed=best.n_observed - k, n_missing=best.n_missing + k)
+        rival = replace(c, n_unindexed=c.n_unindexed - k)
+        coincidence = k * math.log(min((best.n_missing + k) * coverage, 1.0))
+        lead = _evidence(without, n_weak) - _evidence(rival, n_weak) - coincidence
+        if lead < math.log(MIN_ODDS):
+            return only
+    return ()
+
+
 def index_cubic(
     peaks: PeakList,
     tol_deg: float = 0.15,
@@ -310,6 +342,14 @@ def index_cubic(
         for c in ranked[1:]
     ):
         reason = "top candidates fit equally well"
+    elif decisive := _rests_on_minor_peaks(
+        best, ranked[1:], set(obs[~major].tolist()), n_weak, 2.0 * tol_deg / (hi - lo)
+    ):
+        where = ", ".join(f"{t:.2f}" for t in decisive)
+        reason = (
+            f"the choice of cell rests on {len(decisive)} minor peaks (2-theta {where}) "
+            "that could belong to a trace phase"
+        )
     return IndexResult(
         candidates=tuple(ranked[:top_k]),
         ambiguous=bool(reason),
