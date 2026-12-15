@@ -79,3 +79,41 @@ def test_declared_strip_height_overrides_detection():
 def test_outputs_are_plain_values():
     cal = check_calibration(image(FIELD, strip(240, 50), scale_bar_nm=100.0))
     assert all(type(v) in (int, float, str) for v in vars(cal).values())
+
+
+def zeiss_strip(width, bar_px, tick=4, rows=40):
+    """White panel framed by black lines, dark bar with tall end ticks; the
+    nominal length runs between the tick centres."""
+    s = np.full((rows, width), 255.0)
+    s[:2, :] = s[-2:, :] = 0
+    s[20:24, 10 : 10 + bar_px + tick] = 0
+    s[12:32, 10 : 10 + tick] = s[12:32, 10 + bar_px : 10 + bar_px + tick] = 0
+    return s
+
+
+def test_scan_lines_below_a_framed_strip():
+    rng = np.random.default_rng(0)
+    trailing = 60 + rng.normal(0, 3, (2, 240))
+    img = image(FIELD, np.vstack([zeiss_strip(240, 50), trailing]), pixel_size_nm=2.0, scale_bar_nm=100.0)
+    assert find_info_strip(img) == 120
+    cal = check_calibration(img)
+    assert cal.strip_height_px == 40
+    assert (cal.bar_length_px, cal.verdict) == (50, "consistent")
+    assert "tick" in cal.reason
+
+
+def test_tick_centre_reading_does_not_hide_a_real_mismatch():
+    cal = check_calibration(image(FIELD, zeiss_strip(240, 50), pixel_size_nm=2.4, scale_bar_nm=100.0))
+    assert cal.verdict == "mismatch" and cal.bar_length_px == 54  # outer extent reported
+
+
+def test_short_bar_is_found():
+    s = np.zeros((24, 1000))
+    s[14:16, 10:40] = 255  # 3 % of the width
+    field = disc_field((120, 1000), [(40, 60, 12)])
+    cal = check_calibration(image(field, s, pixel_size_nm=1.0, scale_bar_nm=30.0))
+    assert (cal.bar_length_px, cal.verdict) == (30, "consistent")
+
+
+def test_noisy_bottom_rows_are_not_a_strip():
+    assert find_info_strip(image(FIELD)) == 120

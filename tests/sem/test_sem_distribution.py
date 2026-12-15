@@ -95,3 +95,20 @@ def test_border_correction_weights_large_particles_up():
     assert len(inner) == len(used) == 2
     assert w[1] / w[0] == pytest.approx((90 * 90) / (40 * 40))
     assert len(_select(ps, 20.0)[1]) == 1
+
+
+def test_correctly_cut_groups_need_no_warning():
+    shape = (500, 700)
+    singles = grid_discs(shape, 9, 50)[::2]
+    pairs = [(r, c + dc, 9) for r, c, _ in grid_discs(shape, 0, 50)[1::2] for dc in (-9, 9)]
+    dist = _run(image(disc_field(shape, singles + pairs), info_strip_rows=0))
+    assert dist.split_fraction > 0.25
+    assert "touching" not in dist.reason, dist.reason
+
+
+def test_cut_groups_of_another_size_are_reported():
+    shape = (500, 700)
+    singles = grid_discs(shape, 12, 50)[::2]
+    pairs = [(r, c + dc, 7) for r, c, _ in grid_discs(shape, 0, 50)[1::2] for dc in (-7, 7)]
+    dist = _run(image(disc_field(shape, singles + pairs), info_strip_rows=0))
+    assert dist.status == "ambiguous" and "stood alone" in dist.reason
