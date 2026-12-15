@@ -12,7 +12,7 @@ length and reference. Files are fetched into `data/raw/sem/` (gitignored).
 ## Fetch and evaluate
 
 ```bash
-python scripts/fetch_sem_data.py          # 8 requests (one per source file or byte range), about 2 min, 50 MB
+python scripts/fetch_sem_data.py          # 6 requests (3 whole files, 3 byte ranges), about 2 min, 50 MB
 python scripts/fetch_sem_data.py --check  # verify what is on disk, no network
 python scripts/eval_sem_real.py           # per-image status, sizes vs reference, diagnostics
 python scripts/eval_sem_real.py --split held_out

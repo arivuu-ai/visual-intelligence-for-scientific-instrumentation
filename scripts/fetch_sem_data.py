@@ -16,7 +16,7 @@ Three kinds of manifest entry:
                                is checked against the zip's CRC-32
   archive + member             a member of a .7z fetched by an earlier entry
 
-    python scripts/fetch_sem_data.py            # 8 requests, about 2 minutes, 50 MB
+    python scripts/fetch_sem_data.py            # 6 requests, about 2 minutes, 50 MB
     python scripts/fetch_sem_data.py --check    # verify what is on disk, no network
 
 Downloaded files are data: nothing in data/raw/ is ever executed, every path
