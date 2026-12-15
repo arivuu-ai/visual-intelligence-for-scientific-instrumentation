@@ -35,9 +35,14 @@ effect of the contract can be measured rather than assumed.
 To be updated as runs are added.
 
 - **XRD**: 15 measured patterns with reference cells are loadable (`data/README.md`).
-  The pipeline abstains on 14 of them and indexes none correctly: each scan has
-  impurity, tube-line or background peaks beyond the two leftover peaks the indexer
-  tolerates (`python scripts/eval_real.py`).
+  The rule pipeline's top candidate matches the reference cell (within 0.2 %) on 10,
+  and none is confidently wrong; 2 are indexed outright, 11 ambiguous and 2 abstain.
+  Every third pattern was held out (3 of 5 correct, 0 confidently wrong), though its
+  earlier results had been seen before the solver changes, so it is not fully blind.
+  Most stay ambiguous because their extra lines are genuine impurities (quartz, a
+  second phase). On three of the five misses the specimen's own cell differs from the
+  literature reference: faujasite indexes cleanly at F 24.935 Å against a reference
+  of 24.74 Å, a misfit no zero shift absorbs (`python scripts/eval_real.py`).
 - **SEM**: no real micrograph has been run.
 
 ## The contract
@@ -208,6 +213,7 @@ consulted. A reference fixture in the tests pins the table.
 | `ka2` | every line is a Kα1/Kα2 doublet; truth stays the Kα1 position |
 | `background` | steep decaying background plus an amorphous hump |
 | `two_phase` | a second cubic phase at 10-30 % |
+| `realistic` | opt-in, not in the default rotation: background, line width, three-point smoothing, trace lines at 0.1-4 % and W Lα satellites measured on the real dev patterns |
 
 `truth.lattice` and `truth.a` describe the primary phase; `truth.line_positions`
 lists the lines of all phases that stand at least two sigma above the noise;
@@ -379,10 +385,8 @@ core. A domain provides:
 - The model comparison (bare / tools / contract). The only model run so far, a
   three-pattern XRD smoke test, is void because of an answer leak that has since been
   fixed
-- Real patterns: 15 are loadable (`data/README.md`). The pipeline now abstains on 14
-  of them instead of returning a wrong cell, but indexes none correctly, because each
-  scan has several impurity, tube-line or background peaks and the indexer tolerates
-  at most two leftover peaks (`python scripts/eval_real.py`)
+- Real patterns: 15 measured patterns, all from one library and one instrument;
+  10 correct but mostly ambiguous because of impurity lines (see "Real data")
 - Mixtures: two-phase patterns mostly abstain; phase identification needs intensities
 - Ionic form factors, per-site thermal factors, absorption, non-Gaussian line shapes
 - Non-cubic indexing and phase identification against a reference database
