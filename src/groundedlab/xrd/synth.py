@@ -14,7 +14,23 @@ Tiers:
   background  steep decaying background plus an amorphous hump
   two_phase   a second cubic phase at 10-30 % of the summed strongest lines
 
-Outside `weak` the noise is lowered until no line sits between LISTED_SNR and
+One more tier is opt-in (`--tiers realistic`); it is left out of the default
+rotation so that the headline numbers stay comparable:
+
+  realistic   the properties measured on the ten dev patterns of the USGS
+              RockJock set (data/README.md; every third case in manifest order
+              is held out and was not used), all at once: 5-65 degrees at 0.02;
+              integer counts with Poisson noise, 2.5e3-2e4 in the strongest
+              line over a flat 10-150 with a rise of 150-350 counts at 5
+              degrees decaying over 4-7 degrees; counts smoothed by a running
+              mean over three points (measured noise autocorrelation 0.67,
+              0.33 and 0 at lags 1, 2, 3 on every pattern); unresolved K-alpha doublets 0.20-0.42 degrees wide,
+              wavelength given as the weighted mean; one to six trace lines of
+              other phases at 0.1-4 % of the strongest line; W L-alpha
+              satellites of every line at 0.2-0.5 %. Not reproduced: a second
+              phase above 5 %, preferred orientation, sample displacement.
+
+Outside `weak` and `realistic` the noise is lowered until no line sits between LISTED_SNR and
 CLEAN_SNR sigma, so each tier isolates its own difficulty.
 
 Ground truth conventions:
@@ -37,7 +53,10 @@ from .types import CU_KA1, Pattern
 
 CU_KA2 = 1.544426  # angstrom
 KA2_RATIO = 0.5
+CU_KA_MEAN = (CU_KA1 + KA2_RATIO * CU_KA2) / (1.0 + KA2_RATIO)
+W_LA1 = 1.47639  # tungsten L-alpha1, from filament deposit on the anode
 TIERS = ("clean", "weak", "overlap", "ka2", "background", "two_phase")
+OPT_IN_TIERS = ("realistic",)
 LISTED_SNR = 2.0  # lines below this many sigma are left out of truth.line_positions
 CLEAN_SNR = 8.0
 NOISE_FLOOR = 5e-4  # KCl- and CsI-type superlattice lines stay buried at this level
@@ -114,8 +133,10 @@ def make_pattern(
     line: an upper bound in most tiers (see module docstring), ignored in `weak`.
     `fwhm` overrides the tier's line width.
     """
+    if tier == "realistic":
+        return _realistic(rng, prototype, a, lattice, name)
     if tier not in TIERS:
-        raise ValueError(f"unknown tier {tier!r}; choose from {TIERS}")
+        raise ValueError(f"unknown tier {tier!r}; choose from {TIERS + OPT_IN_TIERS}")
     names = [k for k, p in PROTOTYPES.items() if lattice in (None, p.lattice)]
     prototype = prototype or str(rng.choice(names))
     lo, hi = tt_range[0] + 1.0, tt_range[1] - 1.0
@@ -186,6 +207,65 @@ def make_pattern(
         phases[0].lattice, a, tuple(float(p) for p in listed), tier, tuple(phases), noise, fwhm, params
     )
     return Pattern(tt, y, wavelength, name), truth
+
+
+def _at_wavelength(pos: np.ndarray, src: float, dst: float) -> np.ndarray:
+    """Where lines at `pos` for wavelength `src` fall for wavelength `dst` (NaN past 180)."""
+    with np.errstate(invalid="ignore"):
+        return np.degrees(2.0 * np.arcsin(np.sin(np.radians(pos / 2.0)) * dst / src))
+
+
+def _realistic(
+    rng: np.random.Generator, prototype: str | None, a: float | None, lattice: str | None, name: str
+) -> tuple[Pattern, Truth]:
+    """A laboratory scan as measured; see the module docstring for what is reproduced."""
+    names = [k for k, p in PROTOTYPES.items() if lattice in (None, p.lattice)]
+    prototype = prototype or str(rng.choice(names))
+    a = float(rng.uniform(4.0, 9.0)) if a is None else a
+    tt_range, step = (5.0, 65.0), 0.02
+    tt = np.arange(tt_range[0], tt_range[1] + step / 2, step)
+    fwhm = float(rng.uniform(0.20, 0.42))
+    params = {
+        "peak_counts": float(10 ** rng.uniform(3.4, 4.3)),
+        "background_counts": float(rng.uniform(10.0, 150.0)),
+        "low_angle_rise_counts": float(rng.uniform(150.0, 350.0)),
+        "low_angle_decay_deg": float(rng.uniform(4.0, 7.0)),
+        "smoothing_points": 3,
+        "satellite_ratio": float(rng.uniform(0.002, 0.005)),
+    }
+    ns, pos, heights = powder_lines(prototype, a, CU_KA_MEAN, (tt_range[0] + 1.0, tt_range[1] - 1.0))
+    n_trace = int(rng.integers(1, 7))
+    trace_pos = rng.uniform(tt_range[0] + 3.0, tt_range[1] - 3.0, n_trace)
+    trace_h = rng.uniform(0.001, 0.04, n_trace)
+    params["trace_lines"] = [(float(p), float(h)) for p, h in zip(trace_pos, trace_h)]
+
+    all_pos, all_h = np.concatenate([pos, trace_pos]), np.concatenate([heights, trace_h])
+    y = np.zeros_like(tt)
+    for wl, ratio in ((CU_KA1, 1.0), (CU_KA2, KA2_RATIO)):  # each line is a doublet
+        at = _at_wavelength(all_pos, CU_KA_MEAN, wl)
+        ok = ~np.isnan(at)
+        y += _gaussians(tt, at[ok], all_h[ok] * ratio / (1.0 + KA2_RATIO), fwhm)
+    y /= max(float(y.max()), 1e-12)  # strongest point is one, as measured (doublet blended)
+    sat = _at_wavelength(pos, CU_KA_MEAN, W_LA1)
+    y += _gaussians(tt, sat, params["satellite_ratio"] * heights, fwhm)
+    expected = (
+        params["peak_counts"] * y
+        + params["background_counts"]
+        + params["low_angle_rise_counts"] * np.exp(-(tt - tt_range[0]) / params["low_angle_decay_deg"])
+    )
+    counts = rng.poisson(expected).astype(float)
+    # A running mean over w points leaves noise autocorrelation 1 - k / w at lag k < w.
+    w = params["smoothing_points"]
+    kernel = np.full(w, 1.0 / w)
+    y = np.round(np.convolve(np.pad(counts, w // 2, mode="edge"), kernel, mode="valid"))
+    # Point noise after smoothing, at the flat background level.
+    noise = float(np.sqrt(params["background_counts"] * (kernel @ kernel)))
+    listed = np.sort(all_pos[all_h * params["peak_counts"] >= LISTED_SNR * noise])
+    phase = _phase(prototype, a, 1.0, ns, pos, heights)
+    truth = Truth(
+        phase.lattice, a, tuple(float(p) for p in listed), "realistic", (phase,), noise, fwhm, params
+    )
+    return Pattern(tt, y, CU_KA_MEAN, name), truth
 
 
 def make_cubic(

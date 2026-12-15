@@ -489,7 +489,7 @@
    "radiation": "Cu K-alpha, Ka1+Ka2 doublet (graphite monochromator, no Ka2 stripping)",
    "tt_min": 5.0,
    "tt_max": 65.0,
-   "notes": "Zeolite: cell depends on Si/Al ratio, cations and hydration; lines put a 0.8 % above the reference. Large cell with about a hundred allowed lines in range. Trace quartz."
+   "notes": "Zeolite: cell depends on Si/Al ratio, cations and hydration; lines put a 0.8 % above the reference. The reference is natural faujasite (Si/Al 2.33); the specimen is not: 43 lines index as F 24.935(1) A with zero shift 0.00 deg and rms 0.015 deg, while a = 24.74 leaves rms 0.14 deg even with the best zero shift (-0.32 deg), and a 0.8 % error cannot be the wavelength because the other 14 patterns from the same instrument agree with their references within 0.12 %. By the Breck-Flanigen relation for hydrated Na faujasite (a = 24.191 + 0.00868 N_Al), 24.935 A means Si/Al about 1.2, a zeolite X, and 24.74 A about 2.0. Large cell with about a hundred allowed lines in range. Trace quartz."
   }
  ]
 }

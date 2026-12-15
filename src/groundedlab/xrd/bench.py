@@ -11,7 +11,7 @@ import numpy as np
 from ..core.domain import Benchmark
 from ..core.records import Case
 from .planners import RuleBasedPlanner
-from .synth import TIERS, Truth, make_pattern
+from .synth import OPT_IN_TIERS, TIERS, Truth, make_pattern
 from .types import Pattern
 
 
@@ -61,7 +61,12 @@ def build_cases(
     """Tiers and lattice centrings in rotation; structure, cell and noise drawn from the seed.
 
     Case names are opaque: the planner sees the name, so it must not carry the answer.
+    Opt-in tiers (`realistic`) are used only when asked for by name: the full
+    list, which is what the benchmark passes when no tiers are given, means the
+    default rotation, so its numbers do not move.
     """
+    if tuple(tiers) == TIERS + OPT_IN_TIERS:
+        tiers = TIERS
     rng = np.random.default_rng(seed)
     cases = []
     for i in range(n):
@@ -97,7 +102,7 @@ def _real(quality: str) -> list[Case]:
 
 
 BENCHMARK = Benchmark(
-    tiers=TIERS,
+    tiers=TIERS + OPT_IN_TIERS,
     build_cases=lambda n, seed, tiers: as_cases(build_cases(n, seed, tiers)),
     score=score,
     means={

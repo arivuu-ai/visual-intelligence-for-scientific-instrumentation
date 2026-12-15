@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 from groundedlab.xrd.datasets import (
+    default_data_dir,
     load_case,
     load_manifest,
     load_real_cases,
@@ -192,3 +193,32 @@ def test_real_downloads_match_manifest():
             strongest = pattern.two_theta[np.argmax(pattern.intensity)]
             assert min(abs(strongest - x) for x in truth.line_positions) < 0.15, case.id
     assert json.loads((REPO_DATA / "manifest.json").read_text())["schema"] == 1
+
+
+# --- opt-in: the pipeline on the real patterns -------------------------------
+
+_DATA = default_data_dir()
+_HAVE_PATTERNS = (_DATA / "raw" / "usgs_rockjock_2021").is_dir()
+
+
+@pytest.mark.skipif(not _HAVE_PATTERNS, reason="real data not fetched (or set GROUNDEDXRD_DATA)")
+def test_real_patterns_are_never_indexed_with_a_wrong_cell():
+    # Wrong means: not the cell the specimen's own lines give for the true
+    # lattice. For `nominal` cases the reference does not describe the specimen
+    # (data/README.md), so the commitment is checked against the lines only.
+    _, cases = load_manifest(_DATA)
+    outcomes = {}
+    for case in cases:
+        pattern, truth = load_case(case, _DATA)
+        result = index_cubic(find_peaks(pattern))
+        best = result.best
+        right = best is not None and best.lattice == truth.lattice and (
+            abs(best.a - truth.a) / truth.a < 2e-3 if case.quality == "reference" else True
+        )
+        outcomes[case.mineral] = (result.status, right)
+        if result.status == "indexed":
+            assert right, (case.mineral, best)
+    # Iron has one line in the scan: nothing can be indexed from it.
+    assert outcomes["Iron"][0] == "abstain"
+    reference = [c.mineral for c in cases if c.quality == "reference" and c.mineral != "Iron"]
+    assert sum(outcomes[m][1] for m in reference) >= 9

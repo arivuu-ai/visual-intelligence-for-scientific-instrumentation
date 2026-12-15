@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from functools import lru_cache
 
 import numpy as np
@@ -15,6 +16,10 @@ MIN_ODDS = 10.0  # evidence odds needed to prefer one cell over another
 MAX_ZERO_SHIFT_DEG = 0.12
 POSITION_FLOOR_DEG = 0.02  # residuals below this do not improve the figure of merit
 FREE_LINES = 4.0  # unobserved lines a rival cell typically has free to catch a stray peak
+# A peak below this share of the strongest is a minor line: it may belong to a
+# trace phase, so a cell is not rejected for leaving it over (it is still
+# reported as unindexed, and the cell is then not committed to).
+MINOR_LINE_FRACTION = 0.05
 EDGE_MARGIN_DEG = 1.0  # lines this close to a scan edge are not expected to be found
 
 
@@ -132,8 +137,13 @@ def _evaluate(
     max_unindexed: int,
     min_peaks: int,
     scan: tuple[float, float] | None,
+    major: np.ndarray | None = None,
 ) -> IndexCandidate | None:
-    """Match peaks to allowed reflections, refine a and zero shift, score."""
+    """Match peaks to allowed reflections, refine a and zero shift, score.
+
+    At most `max_unindexed` of the `major` peaks (default: all) may be left over."""
+    if major is None:
+        major = np.ones(len(obs), dtype=bool)
     theta_max = math.radians(min((scan[1] if scan else obs[-1] + tol) + 1.0, 179.0) / 2.0)
 
     def lines(a: float) -> np.ndarray:
@@ -150,7 +160,7 @@ def _evaluate(
             return None
         j = _assign(obs - zero, _calc(ns, a, wavelength), tol)
         hit = j >= 0
-        if hit.sum() < min_peaks or (~hit).sum() > max_unindexed:
+        if hit.sum() < min_peaks or (~hit & major).sum() > max_unindexed:
             return None
         a, a_err, zero, zero_err, res = _fit(obs[hit], ns[j[hit]], a, wavelength, False)
         if hit.sum() >= 5:
@@ -206,6 +216,37 @@ def _evidence(c: IndexCandidate, n_weak: int = 0, stray_cost: float = 0.0) -> fl
     )
 
 
+def _rests_on_minor_peaks(
+    best: IndexCandidate,
+    rivals: list[IndexCandidate],
+    minor: set[float],
+    n_weak: int,
+    coverage: float,
+) -> tuple[float, ...]:
+    """Minor peaks without which `best` would not beat some rival, or ().
+
+    A trace phase adds weak peaks at positions unrelated to the cell, and a
+    larger or less centred cell has free lines to catch them. For each rival,
+    the minor peaks that only `best` indexes are set aside as if they were such
+    strays: `best` then has those lines unobserved, and the rival no longer has
+    them left over but pays for the coincidence, the chance that a stray falls
+    within tolerance of one of the lines `best` would have free (`coverage` is
+    that chance per free line). If `best` does not keep its lead, the lead
+    depends on what those weak peaks are, which positions alone cannot say."""
+    for c in rivals:
+        only = tuple(t for t in c.unindexed if t in minor)
+        if not only:
+            continue
+        k = len(only)
+        without = replace(best, n_observed=best.n_observed - k, n_missing=best.n_missing + k)
+        rival = replace(c, n_unindexed=c.n_unindexed - k)
+        coincidence = k * math.log(min((best.n_missing + k) * coverage, 1.0))
+        lead = _evidence(without, n_weak) - _evidence(rival, n_weak) - coincidence
+        if lead < math.log(MIN_ODDS):
+            return only
+    return ()
+
+
 def index_cubic(
     peaks: PeakList,
     tol_deg: float = 0.15,
@@ -222,21 +263,32 @@ def index_cubic(
     few peaks left over. Status is `indexed` only when the best cell indexes
     every peak and no other cell is nearly as probable; up to `max_unindexed`
     peaks (at most one in four) may be left over, which is reported and
-    downgrades the status to `ambiguous`.
+    downgrades the status to `ambiguous`. Minor peaks, below
+    MINOR_LINE_FRACTION of the strongest, do not count towards that limit: a
+    trace phase adds any number of them. They are reported and downgrade the
+    status in the same way.
     """
-    obs = np.array(sorted(p.two_theta for p in peaks.peaks))
+    order = sorted(peaks.peaks, key=lambda p: p.two_theta)
+    obs = np.array([p.two_theta for p in order])
     if len(obs) < min_peaks:
         return IndexResult((), False, "abstain", f"only {len(obs)} peaks; need {min_peaks}")
 
-    spare = min(max_unindexed, len(obs) // 4)
+    height = np.array([p.height for p in order])
+    major = height >= MINOR_LINE_FRACTION * height.max()
+    n_major = int(major.sum())
+    spare = min(max_unindexed, n_major // 4)
     scan = getattr(peaks, "two_theta_range", None)
+    # One of the first spare + 1 major peaks must belong to the cell; the first
+    # peaks of all are tried too, in case the cell's first line is a minor one.
+    anchors = dict.fromkeys([*obs[major][: spare + 1], *obs[: spare + 1]])
     found: list[IndexCandidate] = []
-    for anchor in obs[: spare + 1]:
+    for anchor in anchors:
         d0 = d_from_two_theta(float(anchor), peaks.wavelength)
         for lattice in ("P", "I", "F"):
             for n in allowed_reflections(lattice, max_first_n):
                 c = _evaluate(
-                    lattice, d0 * math.sqrt(n), obs, peaks.wavelength, tol_deg, spare, min_peaks, scan
+                    lattice, d0 * math.sqrt(n), obs, peaks.wavelength, tol_deg, spare, min_peaks,
+                    scan, major,
                 )
                 if c is None or c.figure_of_merit < MIN_FIGURE_OF_MERIT:
                     continue
@@ -244,11 +296,16 @@ def index_cubic(
                     found.append(c)
 
     if not found:
+        which = (
+            f"{len(obs) - spare} of {len(obs)} peaks"
+            if n_major == len(obs)
+            else f"{n_major - spare} of the {n_major} main peaks ({len(obs)} peaks in all)"
+        )
         return IndexResult(
             (),
             False,
             "abstain",
-            f"no credible cubic cell indexes at least {len(obs) - spare} of {len(obs)} peaks within "
+            f"no credible cubic cell indexes at least {which} within "
             f"{tol_deg} degrees; possible mixture, non-cubic phase, unresolved overlaps or spurious peaks",
         )
 
@@ -285,6 +342,14 @@ def index_cubic(
         for c in ranked[1:]
     ):
         reason = "top candidates fit equally well"
+    elif decisive := _rests_on_minor_peaks(
+        best, ranked[1:], set(obs[~major].tolist()), n_weak, 2.0 * tol_deg / (hi - lo)
+    ):
+        where = ", ".join(f"{t:.2f}" for t in decisive)
+        reason = (
+            f"the choice of cell rests on {len(decisive)} minor peaks (2-theta {where}) "
+            "that could belong to a trace phase"
+        )
     return IndexResult(
         candidates=tuple(ranked[:top_k]),
         ambiguous=bool(reason),

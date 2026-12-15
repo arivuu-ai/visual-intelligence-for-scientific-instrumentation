@@ -11,6 +11,13 @@ whether the indexer succeeds when handed only the true peaks.
 
     python scripts/eval_real.py                      # markdown table on stdout
     python scripts/eval_real.py --json results/real_eval.json
+
+Every third case in manifest order (the 3rd, 6th, ...) is held out: solver
+changes are developed on the others (dev) and the two are reported apart.
+"Top-1" scores against the reference cell; "specimen" scores against the cell
+the specimen's own lines give for the true lattice (`a from lines`), which is
+the fair target for the `nominal` cases whose reference does not describe the
+specimen.
 """
 
 from __future__ import annotations
@@ -141,7 +148,7 @@ def diagnose(case, pattern, peaks: PeakList, index: IndexResult) -> dict:
 def evaluate(data_dir: Path | None = None) -> list[dict]:
     _, cases = load_manifest(data_dir)
     rows = []
-    for case in cases:
+    for i, case in enumerate(cases):
         pattern, truth = load_case(case, data_dir)
         report = run(XRD, RuleBasedPlanner(), pattern)
         peaks = next(r.output for r in report.records if isinstance(r.output, PeakList))
@@ -153,6 +160,7 @@ def evaluate(data_dir: Path | None = None) -> list[dict]:
         rows.append(
             {
                 "id": case.id,
+                "split": "held-out" if i % 3 == 2 else "dev",
                 "mineral": case.mineral,
                 "lattice": case.lattice,
                 "space_group": case.space_group,
@@ -168,16 +176,34 @@ def evaluate(data_dir: Path | None = None) -> list[dict]:
                 **diagnose(case, pattern, peaks, index),
             }
         )
+        r = rows[-1]
+        r["top1_specimen"] = bool(index.candidates) and (
+            index.candidates[0].lattice == case.lattice
+            and abs(index.candidates[0].a - r["a_fit"]) / r["a_fit"] < A_TOL
+        )
     return rows
+
+
+def summary(rows: list[dict]) -> str:
+    n = len(rows)
+    return (
+        f"{n} patterns: top-1 correct {sum(r['top1'] for r in rows)} "
+        f"(specimen cell {sum(r['top1_specimen'] for r in rows)}), "
+        f"true cell in candidates {sum(r['in_candidates'] for r in rows)}, "
+        f"confident wrong {sum(r['status'] == 'indexed' and not r['top1'] for r in rows)}, "
+        f"indexed {sum(r['status'] == 'indexed' for r in rows)}, "
+        f"ambiguous {sum(r['status'] == 'ambiguous' for r in rows)}, "
+        f"abstain {sum(r['status'] == 'abstain' for r in rows)}"
+    )
 
 
 def markdown(rows: list[dict]) -> str:
     out = [
-        "| Mineral | True cell | Quality | Status | Top candidate | Top-1 | In cands | "
+        "| Mineral | Split | True cell | Quality | Status | Top candidate | Top-1 | In cands | "
         "Peaks found | of true cell | low-angle bg | quartz | tube line | scan edge | unexplained "
         "| Doublets split | "
         "a from lines (dev) | Indexer on true peaks only |",
-        "|" + "---|" * 16,
+        "|" + "---|" * 18,
     ]
     for r in rows:
         top = f"{r['candidates'][0][0]} {r['candidates'][0][1]:.3f}" if r["candidates"] else "-"
@@ -188,7 +214,7 @@ def markdown(rows: list[dict]) -> str:
             else ""
         )
         out.append(
-            f"| {r['mineral']} | {r['lattice']} {r['a_ref']:.4f} | {r['quality']} | {r['status']} "
+            f"| {r['mineral']} | {r['split']} | {r['lattice']} {r['a_ref']:.4f} | {r['quality']} | {r['status']} "
             f"| {top} | {'yes' if r['top1'] else 'no'} | {'yes' if r['in_candidates'] else 'no'} "
             f"| {r['n_peaks']} | {r['n_true']} | {r['n_low_angle_background']} | {r['n_quartz']} "
             f"| {r['n_tube_line']} | {r['n_scan_edge']} | {r['n_unexplained']} "
@@ -205,16 +231,12 @@ def main() -> int:
     args = ap.parse_args()
     rows = evaluate(args.data_dir)
     print(markdown(rows))
-    n = len(rows)
-    print(
-        f"\n{n} patterns: top-1 correct {sum(r['top1'] for r in rows)}, "
-        f"true cell in candidates {sum(r['in_candidates'] for r in rows)}, "
-        f"confident wrong {sum(r['status'] == 'indexed' and not r['top1'] for r in rows)}, "
-        f"abstain {sum(r['status'] == 'abstain' for r in rows)}"
-    )
+    print("\nall      " + summary(rows))
+    for split in ("dev", "held-out"):
+        print(f"{split:8s} " + summary([r for r in rows if r["split"] == split]))
     if args.json:
         args.json.parent.mkdir(parents=True, exist_ok=True)
-        args.json.write_text(json.dumps(rows, indent=1) + "\n", encoding="utf-8")
+        args.json.write_text(json.dumps(rows, indent=1, default=lambda o: o.item()) + "\n", encoding="utf-8")
     return 0
 
 
