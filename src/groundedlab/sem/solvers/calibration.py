@@ -19,6 +19,8 @@ MIN_BAR_ASPECT = 5.0  # length over thickness
 RIVAL_RATIO = 0.6  # a second bar-like object this long relative to the first makes the bar ambiguous
 STRIP_GAP_ROWS = 12  # rows of bar or text tolerated between flat strip rows
 TRAILING_SCAN_ROWS = 4  # micrograph rows tolerated below the strip
+FRAME_ROWS = 4  # a strip may be framed by lines this thick at another grey level
+TICK_READING_TOLERANCE = 0.01  # agreement required of the tick-centre reading of the bar
 MIN_STRIP_ROWS = 8  # fewer flat rows than this at the bottom are not a strip
 
 
@@ -39,23 +41,30 @@ def info_strip_span(image: SemImage) -> tuple[int, int]:
     x = px.astype(float)
     span = float(x.max() - x.min())
     integer = px.dtype.kind in "ui"
-    level = np.median(x, axis=1, keepdims=True)
-    at_level = np.mean(np.abs(x - level) <= (3.0 if integer else 0.01 * span), axis=1) >= 0.6
+    close = 3.0 if integer else 0.01 * span
+    level = np.median(x, axis=1)
+    uniform = np.mean(np.abs(x - level[:, None]) <= close, axis=1) >= 0.6
     noiseless = np.mean(np.abs(np.diff(x, axis=1)) <= (0.0 if integer else 1e-4 * span), axis=1) >= 0.6
-    flat = at_level & noiseless
+    flat = uniform & noiseless
     below = [r for r in range(h - 1, max(h - 1 - TRAILING_SCAN_ROWS, -1), -1) if flat[r]]
     if not below:
         return h, h
     bottom = below[0] + 1
     tol = 1.0 if integer else 0.005 * span
+    ref = level[bottom - 1]  # the strip's grey level; a thin frame line at the bottom may differ
     top, gap = bottom - 1, 0
     for r in range(bottom - 1, -1, -1):
-        if flat[r]:
+        if flat[r] and abs(level[r] - ref) > close and bottom - r <= FRAME_ROWS + 1:
+            ref = level[r]
+        if flat[r] and abs(level[r] - ref) <= close:
             top, gap = r, 0
         else:
             gap += 1
             if gap > STRIP_GAP_ROWS:
                 break
+    frame = 0
+    while top > 0 and flat[top - 1] and frame < FRAME_ROWS:  # a frame line at another level on top
+        top, frame = top - 1, frame + 1
     while top > 0 and np.ptp(px[top - 1].astype(float)) <= tol:
         top -= 1  # a full-width separator line directly above belongs to the strip
     if h - top > MAX_STRIP_FRACTION * h or bottom - top < MIN_STRIP_ROWS:
@@ -162,7 +171,8 @@ def check_calibration(image: SemImage, tolerance_fraction: float = 0.03) -> Cali
     if tick:  # instruments differ on whether the nominal length runs to the outer edges or the tick centres
         inner = length - tick
         inner_mismatch = abs(inner * px_nm - declared) / declared
-        if inner_mismatch < mismatch and inner_mismatch <= tolerance_fraction + 1.0 / inner:
+        # a second reading is a second chance to agree, so it must agree closely
+        if inner_mismatch < mismatch and inner_mismatch <= TICK_READING_TOLERANCE + 1.0 / inner:
             length, mismatch = inner, inner_mismatch
             note = " (measured between the centres of the end ticks)" + note
     if mismatch <= tolerance_fraction + 1.0 / length:

@@ -17,7 +17,9 @@ MAX_MEDIAN_SENSITIVITY = 0.05
 MAX_COUNT_SENSITIVITY = 0.05
 MAX_BORDER_FRACTION = 0.3
 MAX_BORDER_BIAS = 0.03  # relative shift of the median under border correction
-MAX_SPLIT_FRACTION = 0.25
+MAX_SPLIT_FRACTION = 0.25  # above this, the cut particles must be sized like the uncut ones
+MAX_SPLIT_MEDIAN_SHIFT = 0.03  # relative difference of the medians of cut and uncut particles
+MIN_SPLIT_COMPARISON = 30  # particles needed in each group to compare them
 MAX_LOW_SOLIDITY_FRACTION = 0.1
 MAX_NEAR_RESOLUTION_FRACTION = 0.1
 LOW_SOLIDITY = 0.85
@@ -54,6 +56,20 @@ def _select(ps: ParticleSet, min_diameter_px: float):
     room = np.array([(ps.field_height_px - p.bbox_height_px) * (ps.field_width_px - p.bbox_width_px) for p in used])
     w = 1.0 / np.maximum(room, 1.0)
     return inner, used, d, w * len(used) / w.sum() if len(used) else w
+
+
+def _split_pieces_agree(used: list, d: np.ndarray) -> tuple[bool, str]:
+    """Whether particles cut out of touching groups are sized like the ones
+    that stood alone: medians within MAX_SPLIT_MEDIAN_SHIFT and both groups
+    large enough to compare. A wrong cut (one particle in two, or two left
+    as one) shifts the cut group's median; correct cuts do not."""
+    cut = np.array([p.from_split_blob for p in used])
+    if cut.sum() < MIN_SPLIT_COMPARISON or (~cut).sum() < MIN_SPLIT_COMPARISON:
+        return False, ""
+    shift = abs(float(np.median(d[cut])) / float(np.median(d[~cut])) - 1.0)
+    if shift <= MAX_SPLIT_MEDIAN_SHIFT:
+        return True, ""
+    return False, f", and their median differs by {shift:.0%} from that of the particles that stood alone"
 
 
 def size_distribution(
@@ -160,7 +176,9 @@ def size_distribution(
         warn.append(f"{diag['border_excluded_fraction']:.0%} of particles are cut by the frame, and correcting for "
                     f"that moves the median by {bias:.1%}")  # fmt: skip
     if diag["split_fraction"] > MAX_SPLIT_FRACTION:
-        warn.append(f"{diag['split_fraction']:.0%} of particles were cut out of touching groups")
+        agree, note = _split_pieces_agree(used, d)
+        if not agree:
+            warn.append(f"{diag['split_fraction']:.0%} of particles were cut out of touching groups{note}")
     if diag["low_solidity_fraction"] > MAX_LOW_SOLIDITY_FRACTION:
         warn.append(f"{diag['low_solidity_fraction']:.0%} of particles have a concave outline and may be merged")
     if diag["shape_outlier_fraction"] > MAX_SHAPE_OUTLIER_FRACTION:
