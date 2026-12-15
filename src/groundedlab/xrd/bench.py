@@ -61,11 +61,12 @@ def build_cases(
     """Tiers and lattice centrings in rotation; structure, cell and noise drawn from the seed.
 
     Case names are opaque: the planner sees the name, so it must not carry the answer.
-    Opt-in tiers (`realistic`) are used only when asked for by name, not when
-    every tier is requested, so the default rotation and its numbers do not move.
+    Opt-in tiers (`realistic`) are used only when asked for by name: the full
+    list, which is what the benchmark passes when no tiers are given, means the
+    default rotation, so its numbers do not move.
     """
-    if set(tiers) > set(OPT_IN_TIERS):
-        tiers = tuple(t for t in tiers if t not in OPT_IN_TIERS)
+    if tuple(tiers) == TIERS + OPT_IN_TIERS:
+        tiers = TIERS
     rng = np.random.default_rng(seed)
     cases = []
     for i in range(n):

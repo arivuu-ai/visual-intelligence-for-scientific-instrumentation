@@ -17,15 +17,18 @@ Tiers:
 One more tier is opt-in (`--tiers realistic`); it is left out of the default
 rotation so that the headline numbers stay comparable:
 
-  realistic   the properties measured on real laboratory scans (the dev part of
-              the USGS RockJock set, see data/README.md), all at once: 5-65
-              degrees at 0.02; integer counts with Poisson noise, 1e3-2e4 in the
-              strongest line over a flat 20-250 with a rise of 200-400 counts
-              below 10 degrees; noise correlated between neighbouring points
-              (lag-1 correlation 0.4-0.6, as smoothing leaves it); unresolved
-              K-alpha doublets 0.16-0.30 degrees wide, wavelength given as the
-              weighted mean; one to six trace lines of other phases at 0.1-1.5 %
-              of the strongest line; W L-alpha satellites at 0.4 %.
+  realistic   the properties measured on the ten dev patterns of the USGS
+              RockJock set (data/README.md; every third case in manifest order
+              is held out and was not used), all at once: 5-65 degrees at 0.02;
+              integer counts with Poisson noise, 2.5e3-2e4 in the strongest
+              line over a flat 10-150 with a rise of 150-350 counts at 5
+              degrees decaying over 4-7 degrees; counts smoothed by a running
+              mean over three points (measured noise autocorrelation 0.67,
+              0.33 and 0 at lags 1, 2, 3 on every pattern); unresolved K-alpha doublets 0.20-0.42 degrees wide,
+              wavelength given as the weighted mean; one to six trace lines of
+              other phases at 0.1-4 % of the strongest line; W L-alpha
+              satellites of every line at 0.2-0.5 %. Not reproduced: a second
+              phase above 5 %, preferred orientation, sample displacement.
 
 Outside `weak` and `realistic` the noise is lowered until no line sits between LISTED_SNR and
 CLEAN_SNR sigma, so each tier isolates its own difficulty.
@@ -221,19 +224,19 @@ def _realistic(
     a = float(rng.uniform(4.0, 9.0)) if a is None else a
     tt_range, step = (5.0, 65.0), 0.02
     tt = np.arange(tt_range[0], tt_range[1] + step / 2, step)
-    fwhm = float(rng.uniform(0.16, 0.30))
+    fwhm = float(rng.uniform(0.20, 0.42))
     params = {
-        "peak_counts": float(10 ** rng.uniform(3.0, 4.3)),
-        "background_counts": float(rng.uniform(20.0, 250.0)),
-        "low_angle_rise_counts": float(rng.uniform(200.0, 400.0)),
-        "low_angle_decay_deg": float(rng.uniform(3.0, 6.0)),
-        "noise_lag1_correlation": float(rng.uniform(0.4, 0.6)),
-        "satellite_ratio": 0.004,
+        "peak_counts": float(10 ** rng.uniform(3.4, 4.3)),
+        "background_counts": float(rng.uniform(10.0, 150.0)),
+        "low_angle_rise_counts": float(rng.uniform(150.0, 350.0)),
+        "low_angle_decay_deg": float(rng.uniform(4.0, 7.0)),
+        "smoothing_points": 3,
+        "satellite_ratio": float(rng.uniform(0.002, 0.005)),
     }
     ns, pos, heights = powder_lines(prototype, a, CU_KA_MEAN, (tt_range[0] + 1.0, tt_range[1] - 1.0))
     n_trace = int(rng.integers(1, 7))
     trace_pos = rng.uniform(tt_range[0] + 3.0, tt_range[1] - 3.0, n_trace)
-    trace_h = rng.uniform(0.001, 0.015, n_trace)
+    trace_h = rng.uniform(0.001, 0.04, n_trace)
     params["trace_lines"] = [(float(p), float(h)) for p, h in zip(trace_pos, trace_h)]
 
     all_pos, all_h = np.concatenate([pos, trace_pos]), np.concatenate([heights, trace_h])
@@ -251,12 +254,10 @@ def _realistic(
         + params["low_angle_rise_counts"] * np.exp(-(tt - tt_range[0]) / params["low_angle_decay_deg"])
     )
     counts = rng.poisson(expected).astype(float)
-    # Gaussian smoothing of width s points leaves lag-1 correlation exp(-1 / (4 s^2)).
-    s = float(np.sqrt(-0.25 / np.log(params["noise_lag1_correlation"])))
-    k = np.arange(-6, 7)
-    kernel = np.exp(-0.5 * (k / s) ** 2)
-    kernel /= kernel.sum()
-    y = np.round(np.convolve(np.pad(counts, 6, mode="edge"), kernel, mode="valid"))
+    # A running mean over w points leaves noise autocorrelation 1 - k / w at lag k < w.
+    w = params["smoothing_points"]
+    kernel = np.full(w, 1.0 / w)
+    y = np.round(np.convolve(np.pad(counts, w // 2, mode="edge"), kernel, mode="valid"))
     # Point noise after smoothing, at the flat background level.
     noise = float(np.sqrt(params["background_counts"] * (kernel @ kernel)))
     listed = np.sort(all_pos[all_h * params["peak_counts"] >= LISTED_SNR * noise])
