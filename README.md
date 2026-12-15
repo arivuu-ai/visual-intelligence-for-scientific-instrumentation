@@ -1,13 +1,44 @@
 # groundedlab
 
-Solver-grounded reporting for scientific instruments: powder XRD patterns and SEM
-particle sizing so far. A language or
-vision-language model may choose which analysis to run and how to describe the
-outcome, but it never writes a number: every quantity in a report is produced
-by a deterministic solver and carries a record of the call that produced it.
+groundedlab is a test harness for one question: when a vision-language model reports
+a quantitative result from instrument data, does forcing its numbers through
+deterministic solvers under a fixed contract reduce unsupported and confidently wrong
+quantitative claims, compared with the same model reading the image itself or using the
+same solvers as free-form tools? The harness is meant to work across instruments.
+Two are implemented: powder X-ray diffraction (XRD, cubic indexing) and scanning
+electron microscopy (SEM, particle sizing).
 
-Status: early scaffold. Cubic cells only. Benchmarks run on synthetic data; a small
-set of real patterns is available for checking (see `data/README.md`).
+Under the contract the model does two things only: it plans calls to solvers, with
+typed numeric arguments inside fixed bounds, and it writes a prose template that may
+contain no digits. A renderer fills every number in the report from solver output and
+always prints the solver's status. The same model is also run unconstrained, so the
+effect of the contract can be measured rather than assumed.
+
+## Status (15 December 2026)
+
+- **Rule baselines on synthetic data.** Both instruments have a rule-based planner
+  that runs through the contract without a model, on generated data with known
+  ground truth. These are the only results so far.
+- **No model comparison has been run.** The code for the three model systems exists
+  (`src/groundedlab/core/vlm.py`), but the bare / tools / contract comparison has not
+  been run. An earlier smoke run on three XRD patterns is void: the model could see
+  the answer, a leak that has since been fixed. Its numbers should not be quoted.
+- **The guarantee is narrow.** In a contract report every number was printed by the
+  renderer from a recorded solver call. That says where a number came from, not that
+  it is right: the solver can be wrong, and the prose can still mislead in words (see
+  "What the contract guarantees").
+- **Early code.** XRD indexing handles cubic cells only; the SEM solvers handle bright
+  particles on a darker substrate.
+
+### Real data
+
+To be updated as runs are added.
+
+- **XRD**: 15 measured patterns with reference cells are loadable (`data/README.md`).
+  The pipeline abstains on 14 of them and indexes none correctly: each scan has
+  impurity, tube-line or background peaks beyond the two leftover peaks the indexer
+  tolerates (`python scripts/eval_real.py`).
+- **SEM**: no real micrograph has been run.
 
 ## The contract
 
@@ -16,18 +47,29 @@ A planner produces exactly two things:
 1. a **plan**: an ordered list of tool calls with JSON arguments;
 2. a **narrative template**: prose with `{{step.field}}` placeholders.
 
-The executor runs the plan against the raw pattern. The renderer fills
-placeholders from solver output and rejects any template that contains a digit
-or a spelled-out quantity outside a placeholder. See `src/groundedlab/core/contract.py`.
+The executor runs the plan against the raw data of the sample (the intensity arrays of
+an XRD pattern, the pixels of a micrograph). The renderer fills placeholders from solver
+output and rejects any template that contains a digit or a spelled-out quantity outside
+a placeholder. See `src/groundedlab/core/contract.py`.
 
-Two further rules follow from where these systems actually fail:
+The model does choose numbers in one place: the numeric arguments of a tool call. Each
+is typed and bounded per tool, and every value moved off the solver's default is
+printed in the report by the renderer.
+
+In the model-backed `contract` system the planning call sees the image; the call that
+writes the template sees the names of the available fields and the solver status, but
+neither the image nor the solver's values (`narrate_prompt` in `core/vlm.py`).
+
+Two further rules follow from where these systems fail:
 
 - **Perception is deterministic too.** Peak finding runs on the raw
-  `(2θ, intensity)` arrays, not on a model reading a plot image.
-- **A low residual is not proof.** The indexer returns ranked candidates and
-  flags `ambiguous` or `abstain` rather than forcing one answer. The first six
-  lines of a bcc cell, for example, index equally well as simple cubic with
-  `a/√2`.
+  `(2θ, intensity)` arrays and particle segmentation on the micrograph's pixels, not
+  on a model reading an image.
+- **A low residual is not proof.** The solvers return ranked candidates or
+  diagnostics and report `ambiguous` or `abstain` rather than forcing one answer.
+  For XRD, the six lowest-angle lines of a bcc cell index equally well as simple
+  cubic with `a/√2`; for SEM, a size distribution is `measured` only if it passes
+  calibration and stability checks.
 
 ## What the contract guarantees
 
@@ -44,15 +86,16 @@ Guaranteed, by construction and tested in `tests/xrd/test_contract_adversarial.p
   and never in e-notation; nothing can pad, sign, scale, slice or join values.
   `.Ng` drops trailing zeros, but never so far that a float reads as a bare integer
   of fewer than three digits, so a rounded measurement is not mistaken for a count.
-- **Units come from the renderer.** Lengths get Å and angles get °, taken from
-  the field, not from the prose.
+- **Units come from the renderer.** Each instrument declares the unit of each output
+  field (XRD: Å and °; SEM: nm, px, nm/px), and the renderer appends it; a unit
+  written in the prose must be the field's own.
 - **Text in square brackets is written by the renderer.** It always states the
   solver status of every step that decides the report's status (for XRD, every
   indexing step) or that none was run, the status of any supporting step that is
   not a committed one, and every solver setting moved off its default.
 - **Plans are bounded.** Arguments are typed, finite and inside fixed ranges
-  (`Tool.bounds`, set per instrument: `src/groundedlab/xrd/domain.py`); plans have at most
-  eight steps.
+  (`Tool.bounds`, set per instrument, e.g. `src/groundedlab/xrd/domain.py`); plans
+  have at most eight steps.
 - `Report.provenance` lists every value shown with its field path, full
   precision value, unit and the solver call that produced it.
 
@@ -65,10 +108,38 @@ Not guaranteed:
   numerals and digit-like letter tricks are filtered, but this is a filter, not
   a proof.
 - **That the solvers are right.** The contract proves where a number came from,
-  not that it is correct. On real patterns the current solvers are usually wrong
-  (see "Not done yet").
+  not that it is correct. On real XRD patterns the current solvers mostly abstain
+  (see "Real data").
+- **That the contract helps.** Zero untraceable numbers under the contract holds by
+  construction and is not a result. Whether it lowers unsupported or confidently
+  wrong claims relative to the other two systems is what the comparison is for, and
+  it has not been run.
 
-Related work and how this project is positioned against it: `docs/prior-art.md`.
+## Related work
+
+Most of the mechanism predates this project. Symbolic references that a renderer
+fills from data are SymGen (Torroba Hennigen et al., 2023), whose authors already note
+that the surrounding text can still be wrong. A deterministic renderer that emits every
+number while the model writes connective prose, compared against free-form, template
+and verifier arms with a check for numbers lacking evidence, is claim-locked reporting
+(Fan et al., 2026), for statistical reports. Per-number links to the producing code
+are in data-to-paper (Ifargan et al., 2024); renderer-side verification of numbers in
+Proof-Carrying Numbers (Solatorio, 2025); plans with evidence placeholders in ReWOO
+(2023); "the model writes code, an interpreter computes" in PAL and Program of Thoughts
+(2022). LLM agents that drive real XRD software on data files, several with
+benchmarks, include AutoXRD, Gan Jiang and Verifiable pXRD (all 2026), and they go
+well beyond cubic indexing. Same-model comparisons with and without tools exist for
+XRD structure solution (Verifiable pXRD) and chemistry tasks (Crucible, 2026);
+MaCBench (Alampara et al., 2025) found models read XRD peak positions better as text
+than from an image, and CrystalXRD-Bench (2026) measured VLMs indexing from rendered
+patterns.
+
+What this repository adds is a harness for one combination that was not found in
+that survey: the same model in three arms (image only, free tools, contract) on
+instrument data, scored for unsupported numbers and for confidently wrong answers,
+on more than one instrument. Until the comparison is run, it is a harness and not a
+finding. Sources, verification status of each citation and the full argument:
+[`docs/prior-art.md`](docs/prior-art.md).
 
 ## Layout
 
@@ -117,12 +188,17 @@ pip install -e ".[dev,sem]"                                      # SEM needs sci
 groundedlab-bench --domain sem -n 100 --by-tier                  # SEM particle sizing, rule-based baseline
 ```
 
-## Synthetic tiers
+## XRD: synthetic tiers
 
 Line heights are kinematic intensities (Cromer-Mann form factors, structure
 factor, multiplicity, Lorentz-polarisation) of real prototypes: Cu, Al, NaCl,
 KCl, Si, CaF2, Fe, W, CsCl, CsI, SrTiO3. Each case scales a prototype to a
 random cell edge, so a pattern cannot be recognised from memory.
+
+The Cromer-Mann form-factor table was checked on 15 December 2026 against three
+open-source transcriptions of International Tables for Crystallography Vol. C,
+Table 6.1.1.4: all 135 coefficients match. The printed volume itself was not
+consulted. A reference fixture in the tests pins the table.
 
 | Tier | Defining property |
 |---|---|
@@ -139,7 +215,7 @@ lists the lines of all phases that stand at least two sigma above the noise;
 CsI-type cases are scored against the true cell even though their superlattice
 lines are buried, so a P or I sub-cell answer counts as wrong there.
 
-## SEM particle sizing
+## SEM: particle sizing
 
 The second instrument: the number of particles lying wholly inside the field of view of
 a scanning electron micrograph, and the median, d10 and d90 of their equivalent circular
@@ -206,14 +282,18 @@ is printed only when it is not `measured`.
 
 ## Model comparison
 
-`src/groundedlab/core/vlm.py` runs the same Claude model three ways on the same
-task, each given the same rendered plot of the pattern:
+Not yet run (see "Status"). `src/groundedlab/core/vlm.py` runs the same Claude model
+three ways on the same task, each given the same rendered image (the plot of an XRD
+pattern, or the micrograph) and the same case text:
 
 | System | What the model does |
 |---|---|
-| `bare` | Reads the plot image and writes the answer itself |
+| `bare` | Reads the image and writes the answer itself |
 | `tools` | Calls the solvers freely, then writes its own answer |
 | `contract` | Emits a plan and a template only; the contract renders every number |
+
+`grounded` is the same contract pipeline with the domain's rule-based planner and no
+model; it is the baseline a model planner has to beat.
 
 ```bash
 pip install -e ".[vlm]"
@@ -249,8 +329,8 @@ or truncated case is recorded as an error.
 
 An instrument is one `Domain` object (`src/groundedlab/core/domain.py`), built in
 `src/groundedlab/<name>/domain.py` and passed to `register`; `get_domain("<name>")` and
-`groundedlab-bench --domain <name>` import that module on first use. Nothing in `core/`
-changes. `tests/core/toy_domain.py` is a complete example in about 250 lines (a
+`groundedlab-bench --domain <name>` import that module on demand. Nothing in `core/`
+changes. `tests/core/toy_domain.py` is a complete example in about 300 lines (a
 thermometer log), and `tests/core/test_toy_domain.py` runs it through every part of the
 core. A domain provides:
 
@@ -296,7 +376,9 @@ core. A domain provides:
 
 ## Not done yet
 
-- A full comparison run; only a three-pattern smoke test has been run so far
+- The model comparison (bare / tools / contract). The only model run so far, a
+  three-pattern XRD smoke test, is void because of an answer leak that has since been
+  fixed
 - Real patterns: 15 are loadable (`data/README.md`). The pipeline now abstains on 14
   of them instead of returning a wrong cell, but indexes none correctly, because each
   scan has several impurity, tube-line or background peaks and the indexer tolerates
@@ -306,5 +388,5 @@ core. A domain provides:
 - Non-cubic indexing and phase identification against a reference database
 - A model run on the harder tiers (only the offline pipeline has been run on them)
 - SEM: no real micrograph and no model run; dark-on-bright contrast, coverage above
-  about half the field and round debris are not handled (the first two abstain or are
-  flagged, the last is counted as particles)
+  about half the field and round debris are not handled (dark-on-bright contrast and
+  high coverage abstain or are flagged; debris is counted as particles)
