@@ -48,6 +48,10 @@ class PeakList:
     wavelength: float
     two_theta_range: tuple[float, float] | None = None  # scan limits, if known
     ka2_stripped: bool = False  # K-alpha2 doublets were detected and removed
+    # Weak peaks at the position where a much stronger line diffracts another
+    # wavelength of the tube (W L-alpha, Cu K-beta). Not lines of the specimen
+    # at the stated wavelength, so they are kept out of `peaks`.
+    spectral_satellites: tuple[Peak, ...] = ()
 
     @property
     def n_peaks(self) -> int:

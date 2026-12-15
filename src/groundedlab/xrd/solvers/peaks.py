@@ -9,6 +9,13 @@ from ..types import CU_KA1, CU_KA2, Pattern, Peak, PeakList
 from .bragg import d_from_two_theta
 
 KA2_RATIO = 0.5  # K-alpha2 / K-alpha1 intensity
+# Other wavelengths a sealed tube emits besides K-alpha, in angstrom: tungsten
+# L-alpha1 from filament deposit on the anode (any tube), and Cu K-beta that a
+# filter or monochromator lets through (Cu tubes only).
+W_LA1 = 1.47639
+CU_KB = 1.39222
+SATELLITE_MAX_RATIO = 0.02  # a satellite is at most this share of its parent line
+SATELLITE_TOL_DEG = 0.08
 MIN_NOISE_CORRELATION = 0.25  # lag-1 noise correlation below this is treated as none
 MAX_WIDTH_RATIO = 3.0  # a feature this many times broader than the typical line is background
 
@@ -208,6 +215,25 @@ def _has_ka2(peaks: list[Peak], min_snr: float) -> bool:
     return bool(paired) and len(paired) >= 0.6 * (len(paired) + len(single))
 
 
+def split_satellites(peaks: list[Peak], wavelength: float) -> tuple[list[Peak], list[Peak]]:
+    """Separate peaks that are a strong line seen again at another tube wavelength.
+
+    A line at theta diffracts wavelength w' at sin(theta') = sin(theta) w'/w,
+    whatever the cell. A peak there, at most SATELLITE_MAX_RATIO of the line's
+    height, is taken to be that satellite and not a line of the specimen."""
+    others = [W_LA1] + ([CU_KB] if abs(wavelength - CU_KA1) < 0.005 else [])
+    lines, satellites = [], []
+    for q in peaks:
+        parents = [p for p in peaks if q.height <= SATELLITE_MAX_RATIO * p.height]
+        s = np.array([np.sin(np.radians(p.two_theta / 2.0)) for p in parents])
+        at = [2.0 * np.degrees(np.arcsin(np.clip(s * w / wavelength, 0.0, 1.0))) for w in others]
+        if parents and np.min(np.abs(np.concatenate(at) - q.two_theta)) <= SATELLITE_TOL_DEG:
+            satellites.append(q)
+        else:
+            lines.append(q)
+    return lines, satellites
+
+
 def find_peaks(
     pattern: Pattern,
     min_snr: float = 5.0,
@@ -222,6 +248,10 @@ def find_peaks(
 
     `ka2=None` looks for K-alpha doublets and strips the K-alpha2 component if
     they are there, so that each line is reported once at its K-alpha1 position.
+
+    Significance allows for correlated noise (see `noise_correlation`). Weak
+    peaks at the W L-alpha or Cu K-beta position of a strong line are returned
+    in `spectral_satellites`, not in `peaks`.
     """
     tt, y = pattern.two_theta, pattern.intensity
     window = max(5, int(round(baseline_window_deg / float(np.median(np.diff(tt))))))
@@ -247,10 +277,12 @@ def find_peaks(
                 for p in peaks
             )
         ]
+    peaks, satellites = split_satellites(peaks, pattern.wavelength)
     return PeakList(
         peaks=tuple(peaks),
         noise_sigma=estimate_noise(y) / float(np.sqrt(1.0 - rho)),
         wavelength=pattern.wavelength,
         two_theta_range=(float(tt[0]), float(tt[-1])),
         ka2_stripped=bool(stripped),
+        spectral_satellites=tuple(satellites),
     )
